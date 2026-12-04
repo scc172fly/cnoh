@@ -100,6 +100,8 @@ function Test-CnohVcpkg([string]$Directory, [string]$Baseline) {
         !(Test-Path -LiteralPath (Join-Path $Directory 'vcpkg.exe') -PathType Leaf) -or
         !(Test-Path -LiteralPath (Join-Path $Directory 'scripts\buildsystems\vcpkg.cmake') -PathType Leaf)) { return $false }
     $ErrorActionPreference = 'Continue'
+    $isShallow = & $git.Source -C $Directory rev-parse --is-shallow-repository 2>$null
+    if ($LASTEXITCODE -ne 0 -or $isShallow -ne 'false') { return $false }
     & $git.Source -C $Directory cat-file -e "$($Baseline):versions/baseline.json" 2>$null
     return $LASTEXITCODE -eq 0
 }
@@ -114,7 +116,8 @@ if (!(Test-CnohVcpkg $vcpkg $baseline)) {
     $staging = Join-Path $bootstrapCache ("vcpkg-" + [guid]::NewGuid())
     & $git.Source init -q $staging
     if ($LASTEXITCODE -ne 0) { throw 'Could not initialize vcpkg.' }
-    & $git.Source -C $staging fetch -q --depth=1 https://github.com/microsoft/vcpkg.git $vcpkgRevision $baseline
+    # Versioned ports can use trees outside the pinned checkouts. Fetch the history that contains them.
+    & $git.Source -C $staging fetch -q --no-tags https://github.com/microsoft/vcpkg.git $vcpkgRevision $baseline
     if ($LASTEXITCODE -ne 0) { throw 'Could not fetch vcpkg and the project dependency baseline.' }
     & $git.Source -C $staging checkout -q --detach $vcpkgRevision
     if ($LASTEXITCODE -ne 0) { throw 'Could not check out the pinned vcpkg revision.' }
