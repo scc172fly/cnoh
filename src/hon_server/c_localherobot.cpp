@@ -1,0 +1,516 @@
+// Local practice hero controller. Strategic policies follow the same separation
+// as honteam's behaviorLib: recover, fight, then advance along the lane.
+#include "game_server_common.h"
+#include "c_gameserver.h"
+#include "../hon_shared/c_player.h"
+#include "../hon_shared/c_gameinfo.h"
+#include "../hon_shared/c_replaymanager.h"
+#include "../hon_shared/i_heroentity.h"
+#include "../hon_shared/i_creepentity.h"
+#include "../hon_shared/i_entityability.h"
+#include "../hon_shared/i_entityitem.h"
+#include "../hon_shared/c_entitycreepspawner.h"
+#include "../k2/c_hostserver.h"
+#include "../k2/c_clientconnection.h"
+
+CVAR_BOOLF(sv_localHeroBot, true, CVAR_SAVECONFIG);
+
+namespace
+{
+enum ELocalBotMode { BOT_WAIT, BOT_ADVANCE, BOT_FIGHT, BOT_RETREAT, BOT_HEAL, BOT_DEAD, BOT_EVADE, BOT_SHOP, BOT_SUPPLY, BOT_THREAT };
+const TCHAR *s_asBotModes[] = { _T("waiting"), _T("advance"), _T("fight"),
+    _T("retreat"), _T("heal"), _T("dead"), _T("evade_tower"), _T("shop"), _T("recover_supply"), _T("evade_threat") };
+}
+
+bool CGameServer::IsLocalHeroBotGame() const
+{
+    return m_pHostServer != nullptr && (m_pHostServer->GetLocal() || m_pHostServer->GetPractice()) &&
+        !ReplayManager.IsPlaying();
+}
+
+bool CGameServer::AddLocalHeroBot(uint uiTeam, const tstring &sHero)
+{
+    // Fake players have no transport connection. Restrict this controller to
+    // local practice rather than reserving network client IDs on public games.
+    CTeamInfo *pTeam(GetTeam(uiTeam));
+    if (!IsLocalHeroBotGame() ||
+        GetGamePhase() < GAME_PHASE_WAITING_FOR_PLAYERS || GetGamePhase() >= GAME_PHASE_ENDED ||
+        (uiTeam != TEAM_1 && uiTeam != TEAM_2) || pTeam == nullptr || pTeam->IsFull())
+        return false;
+
+    // Reserve from the high end of the five-bit player ID space so a bot never
+    // competes with the local host's still-connecting low-numbered client.
+    int iClientNum(30);
+    while (iClientNum > 0 && (GetPlayer(iClientNum) != nullptr || m_pHostServer->GetClient(iClientNum) != nullptr))
+        --iClientNum;
+    if (iClientNum == 0)
+        return false;
+
+    ushort unHero(EntityRegistry.LookupID(sHero));
+    if (unHero == INVALID_ENT_TYPE)
+    {
+        Console.Warn << _T("LocalBot: unknown hero ") << sHero << newl;
+        return false;
+    }
+
+    IGameEntity *pEntity(AllocateEntity(Player));
+    CPlayer *pPlayer(pEntity != nullptr ? pEntity->GetAsPlayer() : nullptr);
+    if (pPlayer == nullptr)
+        return false;
+    pPlayer->FakeInitialize(m_pHostServer, iClientNum, _T("Bot_Pyromancer"));
+    m_mapClients[iClientNum] = pPlayer;
+    ChangeTeam(iClientNum, uiTeam);
+    if (pPlayer->GetTeam() != uiTeam)
+    {
+        m_mapClients.erase(iClientNum);
+        DeleteEntity(pPlayer);
+        return false;
+    }
+    pPlayer->SelectHero(unHero);
+    pPlayer->SetFlags(PLAYER_FLAG_READY | PLAYER_FLAG_WAS_CONNECTED | PLAYER_FLAG_LOADED_HEROES);
+    pPlayer->RemoveFlags(PLAYER_FLAG_LOADING);
+    pPlayer->SetLoadingProgress(1.0f);
+
+    SLocalHeroBot &bot(m_mapLocalHeroBots[iClientNum]);
+    bot.uiPlayerUID = pPlayer->GetUniqueID();
+    if (GetGamePhase() >= GAME_PHASE_PRE_MATCH)
+    {
+        pPlayer->GiveGold(GetGameInfo()->GetStartingGold(), nullptr);
+        pPlayer->SpawnHero();
+    }
+    Console << _T("LocalBot: joined team=") << uiTeam << _T(" client=") << iClientNum
+        << _T(" hero=") << sHero << newl;
+    return true;
+}
+
+void CGameServer::UpdateLocalHeroBots()
+{
+    if (!IsLocalHeroBotGame() || GetGamePhase() < GAME_PHASE_WAITING_FOR_PLAYERS || GetGamePhase() >= GAME_PHASE_ENDED)
+        return;
+
+    // Wait for a real player to choose a team; never occupy their requested slot.
+    if (sv_localHeroBot && m_mapLocalHeroBots.empty())
+    {
+        for (PlayerMap_cit it(m_mapClients.begin()); it != m_mapClients.end(); ++it)
+        {
+            CPlayer *pHuman(it->second);
+            if (pHuman == nullptr || m_pHostServer->GetClient(it->first) == nullptr ||
+                pHuman->IsDisconnected() || (pHuman->GetTeam() != TEAM_1 && pHuman->GetTeam() != TEAM_2))
+                continue;
+            uint uiEnemyTeam(pHuman->GetTeam() == TEAM_1 ? TEAM_2 : TEAM_1);
+            CTeamInfo *pEnemy(GetTeam(uiEnemyTeam));
+            if (pEnemy != nullptr && pEnemy->GetNumClients() == 0)
+                AddLocalHeroBot(uiEnemyTeam);
+            break;
+        }
+    }
+
+    for (map<int, SLocalHeroBot>::iterator it(m_mapLocalHeroBots.begin()); it != m_mapLocalHeroBots.end(); )
+    {
+        CPlayer *pPlayer(GetPlayer(it->first));
+        if (pPlayer == nullptr || pPlayer->GetUniqueID() != it->second.uiPlayerUID ||
+            pPlayer->HasFlags(PLAYER_FLAG_TERMINATED))
+        {
+            it = m_mapLocalHeroBots.erase(it);
+            continue;
+        }
+        pPlayer->SetFlags(PLAYER_FLAG_READY | PLAYER_FLAG_WAS_CONNECTED | PLAYER_FLAG_LOADED_HEROES);
+        pPlayer->RemoveFlags(PLAYER_FLAG_LOADING | PLAYER_FLAG_DISCONNECTED);
+        pPlayer->SetLoadingProgress(1.0f);
+        pPlayer->SetLastInteractionTime(GetGameTime());
+        ++it;
+    }
+}
+
+void CGameServer::ThinkLocalHeroBots()
+{
+    if (!IsLocalHeroBotGame() || GetGamePhase() < GAME_PHASE_PRE_MATCH || GetGamePhase() >= GAME_PHASE_ENDED)
+        return;
+
+    for (map<int, SLocalHeroBot>::iterator it(m_mapLocalHeroBots.begin()); it != m_mapLocalHeroBots.end(); ++it)
+    {
+        SLocalHeroBot &bot(it->second);
+        if (GetGameTime() < bot.uiNextThink)
+            continue;
+        bot.uiNextThink = GetGameTime() + 250;
+        CPlayer *pPlayer(GetPlayer(it->first));
+        if (pPlayer == nullptr || pPlayer->GetUniqueID() != bot.uiPlayerUID)
+            continue;
+        IHeroEntity *pHero(pPlayer->GetHero());
+        CTeamInfo *pTeam(GetTeam(pPlayer->GetTeam()));
+        if (pHero == nullptr || pTeam == nullptr)
+            continue;
+
+        UpdateLocalHeroBotItemResult(pHero, bot);
+
+        uint uiOldMode(bot.uiMode);
+        if (pHero->GetStatus() != ENTITY_STATUS_ACTIVE)
+        {
+            if (bot.bWasAlive)
+                ++bot.uiDeaths;
+            bot.bWasAlive = false;
+            bot.uiActionLockUntil = 0;
+            bot.uiPendingItemUID = INVALID_INDEX;
+            bot.bRetreating = false;
+            bot.bThreatRetreating = false;
+            bot.sThreatReason = _T("none");
+            bot.vThreatDamage.clear();
+            bot.fThreatLastHealth = bot.fThreatLastMaxHealth = 0.0f;
+            bot.uiChaseTargetUID = bot.uiBlockedTargetUID = INVALID_INDEX;
+            bot.uiChaseStart = INVALID_TIME;
+            bot.sReturnReason = _T("none");
+            bot.fLastSupplyHealth = 0.0f;
+            bot.uiLastSupplyDamage = INVALID_TIME;
+            bot.uiShopStoreUID = INVALID_INDEX;
+            bot.uiShopTripItem = INVALID_ENT_TYPE;
+            bot.bShopReturning = false;
+            bot.uiMode = BOT_DEAD;
+            bot.uiTargetUID = INVALID_INDEX;
+            bot.v2Waypoint = V2_ZERO;
+            continue;
+        }
+        if (!bot.bWasAlive || bot.uiHeroUID != pHero->GetUniqueID())
+        {
+            if (bot.uiHeroUID != pHero->GetUniqueID())
+            {
+                bot.uiShopGoal = 0;
+                bot.uiNextShop = 0;
+                bot.bShopInitialized = false;
+            }
+            if (bot.uiHeroUID != INVALID_INDEX)
+                ++bot.uiRespawns;
+            bot.uiHeroUID = pHero->GetUniqueID();
+            bot.bWasAlive = true;
+            bot.uiLastOrder = INVALID_TIME;
+            bot.v2Waypoint = V2_ZERO;
+            bot.uiMode = BOT_WAIT;
+            Console << _T("LocalBot: spawned hero_index=") << pHero->GetIndex() << newl;
+        }
+        // Keep normal item/spell orders alive through their cast/action frame.
+        if (GetGameTime() < bot.uiActionLockUntil || pHero->GetBrain().IsCurrentBehaviorChanneling())
+            continue;
+
+        // Prefer ultimate, stun, wave, passive, then attributes. The engine checks
+        // required hero levels and remaining points; no free skill levels.
+        const int aiSkills[] = { 3, 1, 0, 2, 4 };
+        for (uint uiPoint(0); uiPoint < 25 && pHero->GetAvailablePoints() > 0; ++uiPoint)
+        {
+            bool bLearned(false);
+            for (uint ui(0); ui < 5; ++ui)
+            {
+                IEntityAbility *pAbility(pHero->GetAbility(aiSkills[ui]));
+                if (pAbility == nullptr || !pAbility->CanLevelUp())
+                    continue;
+                pAbility->LevelUp();
+                bLearned = true;
+                break;
+            }
+            if (!bLearned)
+                break;
+        }
+
+        const CVec2f v2Position(pHero->GetPosition().xy());
+        const CVec2f v2Home(pTeam->GetHeroSpawnPosition().xy());
+        UpdateLocalHeroBotDanger(pHero, v2Home, bot);
+        if (pHero->GetStashAccess()) bot.uiNextBaseReturn = GetGameTime() + 45000;
+        if (!bot.bThreatRetreating && ShopLocalHeroBot(pPlayer, pHero, bot))
+        {
+            if (bot.uiMode != BOT_SHOP && bot.sShopStatus != _T("travel_store") && bot.sShopStatus != _T("return_base"))
+                pHero->PlayerCommand(SUnitCommand(UNITCMD_STOP));
+            bot.uiMode = BOT_SHOP;
+            bot.uiLastOrder = INVALID_TIME;
+            bot.uiTargetUID = INVALID_INDEX;
+            bot.v2Waypoint = V2_ZERO;
+            continue;
+        }
+
+        if (SustainLocalHeroBot(pPlayer, pHero, v2Home, bot))
+        {
+            bot.uiMode = BOT_SUPPLY;
+            continue;
+        }
+
+        IUnitEntity *pTarget(nullptr);
+        CVec2f v2Goal(v2Home);
+        bool bTowerDanger(bot.bThreatRetreating);
+        const UnitList &lUnits(GetUnitList());
+        if (bot.bThreatRetreating)
+        {
+            bot.uiMode = bot.sThreatReason.find(_T("tower")) == 0 ? BOT_EVADE : BOT_THREAT;
+            v2Goal = bot.v2ThreatGoal;
+        }
+        else if (bot.bRetreating)
+            bot.uiMode = DistanceSq(v2Position, v2Home) < SQR(350.0f) ? BOT_HEAL : BOT_RETREAT;
+        else
+        {
+            float fBestScore(-FAR_AWAY);
+            for (UnitList_cit unit(lUnits.begin()); unit != lUnits.end(); ++unit)
+            {
+                IUnitEntity *pEnemy(*unit);
+                if (pEnemy->GetTeam() != (pPlayer->GetTeam() == TEAM_1 ? TEAM_2 : TEAM_1) ||
+                    pEnemy->GetStatus() != ENTITY_STATUS_ACTIVE || !pHero->CanSee(pEnemy))
+                    continue;
+                const float fDistanceSq(DistanceSq(v2Position, pEnemy->GetPosition().xy()));
+                if (fDistanceSq > SQR(1000.0f) || !pHero->ShouldTarget(pEnemy))
+                    continue;
+                if (pEnemy->IsBuilding() && (!pEnemy->IsTower() ||
+                    !LocalHeroBotTowerCovered(pHero, pEnemy, v2Position)))
+                    continue;
+                if (!pEnemy->IsHero() && !pEnemy->IsCreep() && !pEnemy->IsTower())
+                    continue;
+                if (!CanLocalHeroBotEngage(pHero, pEnemy, bot)) continue;
+                float fScore((pEnemy->IsHero() ? 1000.0f : pEnemy->IsCreep() ? 800.0f : 300.0f) - sqrt(fDistanceSq));
+                if (pEnemy->GetUniqueID() == bot.uiTargetUID)
+                    fScore += 100.0f;
+                if (fScore > fBestScore)
+                {
+                    fBestScore = fScore;
+                    pTarget = pEnemy;
+                }
+            }
+            if (pTarget != nullptr)
+            {
+                bot.uiMode = BOT_FIGHT;
+                if (pTarget->IsHero() && bot.uiChaseTargetUID != pTarget->GetUniqueID() &&
+                    DistanceSq(v2Position, pTarget->GetPosition().xy()) > SQR(pHero->GetAttackRange() + 75.0f))
+                {
+                    bot.uiChaseTargetUID = pTarget->GetUniqueID();
+                    bot.uiChaseStart = GetGameTime();
+                    bot.v2ChaseOrigin = v2Position;
+                }
+            }
+            else
+            {
+                CEntityCreepSpawner *pSpawner(GetEntityFromNameAs<CEntityCreepSpawner>(
+                    pHero->GetTeam() == TEAM_1 ? _T("good_creep2") : _T("bad_creep2")));
+                if (pSpawner == nullptr)
+                {
+                    bot.uiMode = BOT_WAIT;
+                    continue; // Do not invent a route for unsupported maps.
+                }
+                bot.v2Waypoint = pSpawner->GetLane().GetNextWaypoint(v2Position, bot.v2Waypoint);
+                v2Goal = bot.v2Waypoint;
+                bot.uiMode = BOT_ADVANCE;
+            }
+            if (pTarget == nullptr)
+            {
+                bool bAdjusted(false);
+                v2Goal = LocalHeroBotSafeAdvance(pHero, v2Goal, bAdjusted);
+                if (bAdjusted)
+                {
+                    if (uiOldMode != BOT_EVADE)
+                    {
+                        ++bot.uiTowerAvoids;
+                        Console << _T("LocalBotDanger: client=") << it->first << _T(" tower_approach_clipped") << newl;
+                    }
+                    bot.uiMode = BOT_EVADE;
+                }
+            }
+        }
+
+        // Pyromancer's first two spells target a position; the ultimate targets
+        // an entity. All actual mana/cooldown/target checks stay in CBAbility.
+        bool bCasting(UseLocalHeroBotItems(pHero, pTarget, bTowerDanger, v2Home, bot));
+        if (!bCasting && pTarget != nullptr && pTarget->IsHero() && pHero->GetTypeName() == _T("Hero_Pyromancer") &&
+            !pHero->GetBrain().IsCurrentBehaviorChanneling())
+        {
+            const int aiCastSlots[] = { 1, 0, 3 };
+            for (uint ui(0); ui < 3; ++ui)
+            {
+                IEntityAbility *pAbility(pHero->GetAbility(aiCastSlots[ui]));
+                if (pAbility == nullptr || pAbility->GetLevel() == 0 || !pAbility->CanActivate() ||
+                    (aiCastSlots[ui] == 1 && (pTarget->IsStunned() || pTarget->IsImmobilized() || pTarget->IsPerplexed())) ||
+                    DistanceSq(v2Position, pTarget->GetPosition().xy()) > SQR(pAbility->GetRange()))
+                    continue;
+                // Let the previously queued spell reach its action frame.
+                if (bot.uiLastOrder != INVALID_TIME && GetGameTime() - bot.uiLastOrder < 1250)
+                    break;
+                SUnitCommand cmd(UNITCMD_ABILITY);
+                cmd.iClientNumber = it->first;
+                cmd.uiParam = aiCastSlots[ui];
+                cmd.v2Dest = pTarget->GetPosition().xy();
+                cmd.uiIndex = aiCastSlots[ui] == 3 ? pTarget->GetIndex() : INVALID_INDEX;
+                pHero->PlayerCommand(cmd);
+                bot.uiLastOrder = GetGameTime();
+                bot.uiActionLockUntil = GetGameTime() + MAX(1250u, pAbility->GetAdjustedCastTime() + 150);
+                bot.uiTargetUID = INVALID_INDEX;
+                ++bot.uiCasts;
+                bCasting = true;
+                break;
+            }
+        }
+
+        if (!bCasting && !pHero->GetBrain().IsCurrentBehaviorChanneling())
+        {
+            bool bChanged(bot.uiMode != uiOldMode || bot.uiLastOrder == INVALID_TIME);
+            if (pTarget != nullptr)
+                bChanged = bChanged || pTarget->GetUniqueID() != bot.uiTargetUID ||
+                    (pHero->IsIdle() && GetGameTime() - bot.uiLastOrder > 1500);
+            else
+                bChanged = bChanged || DistanceSq(v2Goal, bot.v2LastGoal) > SQR(128.0f) ||
+                    (pHero->IsIdle() && GetGameTime() - bot.uiLastOrder > 1500 && DistanceSq(v2Position, v2Goal) > SQR(180.0f));
+            if (bChanged && (bot.uiLastOrder == INVALID_TIME || GetGameTime() - bot.uiLastOrder >= 1250 ||
+                bot.uiMode == BOT_RETREAT || bot.uiMode == BOT_HEAL || bot.uiMode == BOT_EVADE || bot.uiMode == BOT_THREAT))
+            {
+                SUnitCommand cmd(pTarget != nullptr ? UNITCMD_ATTACK : UNITCMD_MOVE);
+                cmd.iClientNumber = it->first;
+                cmd.uiIndex = pTarget != nullptr ? pTarget->GetIndex() : INVALID_INDEX;
+                cmd.v2Dest = v2Goal;
+                pHero->PlayerCommand(cmd);
+                bot.uiLastOrder = GetGameTime();
+                bot.uiTargetUID = pTarget != nullptr ? pTarget->GetUniqueID() : INVALID_INDEX;
+                bot.v2LastGoal = v2Goal;
+            }
+        }
+        if (bot.uiMode != uiOldMode)
+            Console << _T("LocalBot: state=") << s_asBotModes[bot.uiMode] << _T(" health=") << pHero->GetHealthPercent() << newl;
+    }
+}
+
+void CGameServer::PrintLocalHeroBots()
+{
+    Console << _T("LocalBot: count=") << uint(m_mapLocalHeroBots.size()) << _T(" phase=") << GetGamePhase()
+        << _T(" local=") << IsLocalHeroBotGame() << _T(" time=") << GetGameTime() << newl;
+    for (map<int, SLocalHeroBot>::const_iterator it(m_mapLocalHeroBots.begin()); it != m_mapLocalHeroBots.end(); ++it)
+    {
+        CPlayer *pPlayer(GetPlayer(it->first));
+        IHeroEntity *pHero(pPlayer != nullptr ? pPlayer->GetHero() : nullptr);
+        const SLocalHeroBot &bot(it->second);
+        Console << _T("LocalBot: client=") << it->first << _T(" mode=") << s_asBotModes[bot.uiMode]
+            << _T(" team=") << (pPlayer != nullptr ? pPlayer->GetTeam() : TEAM_INVALID)
+            << _T(" hero_index=") << (pHero != nullptr ? pHero->GetIndex() : INVALID_INDEX)
+            << _T(" pos=") << (pHero != nullptr ? pHero->GetPosition() : V3_ZERO)
+            << _T(" health=") << (pHero != nullptr ? pHero->GetHealth() : 0.0f)
+            << _T(" mana=") << (pHero != nullptr ? pHero->GetMana() : 0.0f)
+            << _T(" level=") << (pHero != nullptr ? pHero->GetLevel() : 0)
+            << _T(" deaths=") << bot.uiDeaths << _T(" respawns=") << bot.uiRespawns
+            << _T(" retreats=") << bot.uiRetreats << _T(" recoveries=") << bot.uiRecoveries
+            << _T(" casts=") << bot.uiCasts
+            << _T(" item_uses=") << bot.uiItemUses << _T(" blink_engages=") << bot.uiBlinkEngages
+            << _T(" blink_escapes=") << bot.uiBlinkEscapes << _T(" hexes=") << bot.uiHexes
+            << _T(" silences=") << bot.uiSilences << _T(" restores=") << bot.uiRestores
+            << _T(" runes_used=") << bot.uiRuneUses << _T(" health_potions=") << bot.uiHealthPotions
+            << _T(" mana_potions=") << bot.uiManaPotions << _T(" supply_purchases=") << bot.uiSupplyPurchases
+            << _T(" base_returns=") << bot.uiBaseReturns << _T(" gold_returns=") << bot.uiGoldReturns
+            << _T(" mana_returns=") << bot.uiManaReturns << _T(" return_reason=") << bot.sReturnReason
+            << _T(" next_item_cost=") << bot.uiNextItemCost
+            << _T(" threat_retreats=") << bot.uiThreatRetreats << _T(" threat_recoveries=") << bot.uiThreatRecoveries
+            << _T(" threat_reason=") << bot.sThreatReason << _T(" threat_ratio=") << bot.fThreatRatio
+            << _T(" threat_enemies=") << bot.uiThreatEnemies << _T(" threat_creeps=") << bot.uiThreatCreeps
+            << _T(" tower_projectiles=") << bot.uiThreatProjectiles << _T(" recent_damage=") << bot.fThreatDamage
+            << _T(" tower_avoids=") << bot.uiTowerAvoids << _T(" chase_breaks=") << bot.uiChaseBreaks
+            << _T(" chase_blocked=") << (GetGameTime() < bot.uiBlockedTargetUntil ? bot.uiBlockedTargetUID : INVALID_INDEX)
+            << _T(" threat_goal=") << bot.v2ThreatGoal
+            << _T(" creep_kills=") << (pPlayer != nullptr ? pPlayer->GetStat(PLAYER_STAT_CREEP_KILLS) : 0)
+            << _T(" hero_damage=") << (pPlayer != nullptr ? pPlayer->GetFloatStat(PLAYER_STAT_HERO_DAMAGE) : 0)
+            << _T(" building_damage=") << (pPlayer != nullptr ? pPlayer->GetFloatStat(PLAYER_STAT_BUILDING_DAMAGE) : 0)
+            << _T(" gold=") << (pPlayer != nullptr ? pPlayer->GetGold() : 0)
+            << _T(" shop_goal=") << bot.uiShopGoal << _T(" shop_next=") << bot.sShopNext
+            << _T(" shop_status=") << bot.sShopStatus << _T(" purchases=") << bot.uiPurchases
+            << _T(" gold_spent=") << bot.uiGoldSpent << _T(" sales=") << bot.uiSales
+            << _T(" stash_access=") << (pHero != nullptr && pHero->GetStashAccess()) << newl;
+        if (pHero != nullptr)
+        {
+            for (int iSlot(INVENTORY_START_BACKPACK); iSlot <= INVENTORY_END_STASH; ++iSlot)
+            {
+                IEntityItem *pItem(pHero->GetItem(iSlot));
+                if (IS_PROVISIONAL_SLOT(iSlot) || pItem == nullptr)
+                    continue;
+                Console << _T("LocalBotInventory: client=") << it->first << _T(" slot=") << iSlot
+                    << _T(" item=") << pItem->GetTypeName() << _T(" recipe=") << pItem->IsRecipe()
+                    << _T(" level=") << pItem->GetLevel() << _T(" charges=") << uint(pItem->GetCharges())
+                    << _T(" cooldown=") << pItem->GetRemainingCooldownTime() << newl;
+            }
+            IUnitEntity *pTestTarget(GetUnitFromUniqueID(bot.uiItemTestTargetUID));
+            if (pTestTarget != nullptr)
+                Console << _T("LocalBotItemProbe: client=") << it->first << _T(" time=") << GetGameTime()
+                    << _T(" pos=") << pHero->GetPosition() << _T(" mana=") << pHero->GetMana()
+                    << _T(" max_mana=") << pHero->GetMaxMana() << _T(" health=") << pHero->GetHealth()
+                    << _T(" max_health=") << pHero->GetMaxHealth() << _T(" target=") << pTestTarget->GetIndex()
+                    << _T(" target_pos=") << pTestTarget->GetPosition() << _T(" visible=") << pHero->CanSee(pTestTarget)
+                    << _T(" distance=") << Distance(pHero->GetPosition().xy(), pTestTarget->GetPosition().xy())
+                    << _T(" target_hex=") << pTestTarget->HasState(EntityRegistry.LookupID(_T("State_Item4K")))
+                    << _T(" target_silenced=") << pTestTarget->IsSilenced()
+                    << _T(" target_status=") << pTestTarget->GetStatus()
+                    << _T(" target_health=") << pTestTarget->GetHealth()
+                    << _T(" target_max_health=") << pTestTarget->GetMaxHealth()
+                    << _T(" target_stealth=") << pTestTarget->IsStealth()
+                    << _T(" target_stealth_bits=") << pTestTarget->GetStealthBits()
+                    << _T(" target_fade=") << pTestTarget->GetMaxStealthFade()
+                    << _T(" target_visibility=") << pTestTarget->GetVisibilityFlags()
+                    << _T(" channeling=") << pHero->GetBrain().IsCurrentBehaviorChanneling() << newl;
+            Console << _T("LocalBotSupplyProbe: client=") << it->first << _T(" time=") << GetGameTime()
+                << _T(" health=") << pHero->GetHealth() << _T(" mana=") << pHero->GetMana()
+                << _T(" max_health=") << pHero->GetMaxHealth() << _T(" max_mana=") << pHero->GetMaxMana()
+                << _T(" rune_state=") << pHero->HasState(EntityRegistry.LookupID(_T("State_RunesOfTheBlight")))
+                << _T(" health_state=") << pHero->HasState(EntityRegistry.LookupID(_T("State_HealthPotion")))
+                << _T(" mana_state=") << pHero->HasState(EntityRegistry.LookupID(_T("State_ManaPotion")))
+                << _T(" tree_status=") << (GetUnitEntity(bot.uiSupplyTestTreeIndex) != nullptr ? GetUnitEntity(bot.uiSupplyTestTreeIndex)->GetStatus() : -1)
+                << _T(" next_return=") << bot.uiNextBaseReturn << newl;
+            IUnitEntity *pTestTower(GetUnitFromUniqueID(bot.uiDangerTestTowerUID));
+            Console << _T("LocalBotDangerProbe: client=") << it->first << _T(" time=") << GetGameTime()
+                << _T(" attack_target=") << pHero->GetCurrentAttackBehaviorTarget()
+                << _T(" chase_target=") << bot.uiChaseTargetUID
+                << _T(" chase_age=") << (bot.uiChaseStart != INVALID_TIME ? GetGameTime() - bot.uiChaseStart : 0)
+                << _T(" hold_remaining=") << (bot.uiThreatHoldUntil > GetGameTime() ? bot.uiThreatHoldUntil - GetGameTime() : 0)
+                << _T(" tower=") << (pTestTower != nullptr ? pTestTower->GetIndex() : INVALID_INDEX)
+                << _T(" tower_target=") << (pTestTower != nullptr ? pTestTower->GetCurrentAttackBehaviorTarget() : INVALID_INDEX)
+                << _T(" tower_distance=") << (pTestTower != nullptr ? Distance(pHero->GetPosition().xy(), pTestTower->GetPosition().xy()) : 0.0f)
+                << _T(" tower_range=") << (pTestTower != nullptr ? pTestTower->GetAttackRange() : 0.0f)
+                << _T(" tower_covered=") << (pTestTower != nullptr && LocalHeroBotTowerCovered(pHero, pTestTower, pHero->GetPosition().xy())) << newl;
+        }
+    }
+}
+
+// A retry-safe console entry point for the one-click local match launcher.
+// It uses normal selection/ready transitions and waits for the real connection
+// to finish loading; fixed sleeps cannot predict the initial resource load.
+void CGameServer::PrepareLocalBotMatch(const tstring &sHero)
+{
+    if (!IsLocalHeroBotGame() || GetGamePhase() < GAME_PHASE_WAITING_FOR_PLAYERS || GetGamePhase() >= GAME_PHASE_PRE_MATCH)
+        return;
+    for (PlayerMap_cit it(m_mapClients.begin()); it != m_mapClients.end(); ++it)
+    {
+        CPlayer *pPlayer(it->second);
+        CClientConnection *pConnection(m_pHostServer->GetClient(it->first));
+        if (pPlayer == nullptr || pConnection == nullptr || !pConnection->IsConnected() ||
+            pPlayer->HasFlags(PLAYER_FLAG_LOADING))
+            continue;
+        if (pPlayer->GetTeam() != TEAM_1 && pPlayer->GetTeam() != TEAM_2)
+            ChangeTeam(it->first, TEAM_1);
+        if (GetGamePhase() == GAME_PHASE_WAITING_FOR_PLAYERS)
+        {
+            if (GetPhaseEndTime() == INVALID_TIME)
+                RequestStartGame(-1);
+            return;
+        }
+        if (GetGamePhase() == GAME_PHASE_HERO_SELECT)
+        {
+            if (!pPlayer->HasSelectedHero())
+                SelectHero(it->first, EntityRegistry.LookupID(sHero), false, false);
+            if (pPlayer->HasSelectedHero())
+                pPlayer->SetFlags(PLAYER_FLAG_READY);
+        }
+        return;
+    }
+}
+
+bool CGameServer::SetLocalHeroBotControl(int iClientNumber, bool bEnable)
+{
+    CPlayer *pPlayer(GetPlayer(iClientNumber));
+    if (!IsLocalHeroBotGame() || !m_pHostServer->GetPractice() || pPlayer == nullptr ||
+        m_pHostServer->GetClient(iClientNumber) == nullptr || pPlayer->GetHero() == nullptr)
+        return false;
+    if (bEnable)
+    {
+        if (m_mapLocalHeroBots.find(iClientNumber) == m_mapLocalHeroBots.end())
+            m_mapLocalHeroBots[iClientNumber].uiPlayerUID = pPlayer->GetUniqueID();
+    }
+    else
+    {
+        m_mapLocalHeroBots.erase(iClientNumber);
+        pPlayer->GetHero()->PlayerCommand(SUnitCommand(UNITCMD_STOP));
+    }
+    Console << _T("LocalBot: autopilot client=") << iClientNumber << _T(" enabled=") << bEnable << newl;
+    return true;
+}

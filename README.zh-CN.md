@@ -1,0 +1,117 @@
+# cNoH
+
+[English](README.md) | [简体中文](README.zh-CN.md)
+
+cNoH 是在 NoH 基础上继续维护的开发工程，包含本地英雄机器人、中文界面改进，以及鼠标和镜头操作调整。项目用于本地对战、引擎学习和后续开发。
+
+原始 NoH 源码作为独立的上游参考保留，日常修改在本目录进行。引擎源码、游戏资源、Beatopia 示例资源与随工程提供的 SDK 统一纳入此 Git 仓库。上游的固定版本记录在 [upstream.json](upstream.json)。
+
+## Windows 快速开始
+
+在已经准备好工具链的本机环境中，从仓库根目录运行：
+
+```powershell
+.\Build-cNoH.cmd
+.\Start-Bot-Match.cmd
+```
+
+机器人启动器会在 Caldavar 地图创建本地 1v1 对局，由玩家控制 Hammerstorm，对战 Pyromancer（火女）。如果需要打开游戏主菜单，运行 `Start-cNoH.cmd`。
+
+| 入口 | 用途 |
+| --- | --- |
+| `Build-cNoH.cmd` | 配置并编译 NoH 目标 |
+| `Start-Bot-Match.cmd` | 启动本地 1v1 机器人对局 |
+| `Start-cNoH.cmd` | 正常打开游戏 |
+
+工作区父目录中的启动快捷脚本也已指向本工程。
+
+### 构建要求
+
+Windows 构建脚本使用 Visual Studio C++ 工具和 MSVC v143（14.3x 或 14.4x）、Windows SDK、CMake 3.22 或更新版本、Ninja、vcpkg。随工程提供的 SDK 文件保留在 `lib/` 中。
+
+脚本默认使用旁边 `_local` 目录中已准备好的工具链，也会从 `PATH` 查找 CMake 和 Ninja；vcpkg 可以通过 `VCPKG_ROOT` 指定。使用其他工具目录时：
+
+```powershell
+powershell.exe -NoProfile -File .\scripts\windows\build.ps1 -ToolRoot C:\cnoh-tools
+```
+
+工具目录包含 `tools/vcpkg`，也可以包含 `tools/cmake-3.31.10-windows-x86_64` 和 `tools/ninja-1.13.2`。Visual Studio 由脚本通过 `vswhere.exe` 自动查找。
+
+编译产物与依赖安装在 `.local/build/win64/`，日志与生成的验证报告保存在 `.local/logs/`。这些文件由 Git 忽略。复制到游戏目录的运行库也会被忽略，随工程提供的 SDK 库文件则保留在版本管理中。
+
+内部 NoH 构建目标和游戏标识保持兼容。目前开发流程在 Windows 上验证；历史 macOS/Linux 编译说明保留在[上游 README](docs/upstream/README.md) 中。
+
+## 当前功能
+
+- **本地英雄对手**：火女沿中路前进，攻击小兵、英雄和防御塔，自动加点、施法，并在死亡复活后重新出门。
+- **自动出装**：按四个阶段购买装备，复用已有组件、合成配方、前往秘密商店，并整理随身六格装备。死亡后保留购买进度。
+- **主动装备**：跳刀用于切入或逃生，羊刀和沉默装备衔接控制，魔棒和大魔棒恢复资源。
+- **补给与恢复**：吃树、血药和蓝药使用正常施法与消耗流程。前期回泉水时，在购买装备后补充药水；残血、缺蓝或攒够装备资金时可主动回泉水。
+- **危险判断**：综合可见敌人的血量、魔法、等级和人数，以及附近存活友军的支援。防御塔集火、来袭塔弹、小兵围攻和近期掉血可触发撤退。
+- **追击限制**：检查攻击路线上的敌方防御设施，追击超过限制后取消攻击并短暂避开同一目标。撤退后等待安全时间，再恢复对线。
+- **界面与操作**：中文界面改进、菜单关闭修复、右键下令，以及镜头跟随。
+
+机器人控制器使用原生 C++ 实现，决策参考 [honteam 的 Lua 机器人脚本](https://github.com/honteam/Heroes-of-Newerth-Bots/tree/566be1a8bcf9458c68ccae7e07380392ba948ed5/bots)。详细行为和开发测试命令见[本地机器人说明](docs/development/local-bot.md)。
+
+目前火女具有已支持的技能和出装策略。其他英雄仍需配置自身策略并进行实机验证，通用危险判断模块可以复用。多人协作的 5v5 行为属于后续开发范围。控制器用于本地/练习局，回放时不运行。
+
+## 操作方式
+
+| 按键 | 功能 |
+| --- | --- |
+| 鼠标右键 | 移动或攻击 |
+| 鼠标左键 | 选择单位 |
+| `Y` | 开关镜头跟随 |
+| `空格` / `C` | 临时将镜头居中并跟随英雄 |
+| `F1` | 选择自己的英雄 |
+| `F10` | 开关菜单 |
+| `Escape` | 关闭菜单 |
+| `Alt+空格` | 查看上一个事件 |
+| `Shift+Y` | 线路语音 |
+
+镜头默认跟随自己的英雄，不受当前选中单位影响。Windows 启动器会关闭边缘滚屏和鼠标镜头偏移。
+
+## 原生验证
+
+先编译，再从仓库根目录运行对应脚本：
+
+```powershell
+python -X utf8 scripts/validation/validate-bot-danger.py
+python -X utf8 scripts/validation/validate-bot-items.py
+python -X utf8 scripts/validation/validate-bot-sustain.py
+python -X utf8 scripts/validation/validate-bot-shop.py
+```
+
+各套验证按顺序运行。脚本通过独立配置和 `11985` 端口启动真实游戏，准备显式开启的练习局测试场景，再检查原生日志和实际效果。生成的配置不纳入 Git。
+
+| 验证套件 | 覆盖范围 |
+| --- | --- |
+| `danger` | 威胁判断、接近防御塔、撤退恢复与追击限制 |
+| `items` | 装备实际效果、冷却与魔法限制、控制衔接、鼠标和镜头回归 |
+| `sustain` | 树木消耗、药水恢复、补充药水与回泉水 |
+| `shop` | 组件复用、配方合成、秘密商店往返、背包与复活后继续出装 |
+
+报告保存在 `.local/logs/`。测试命令要求在私人练习局中开启 `sv_localHeroBotTests true`，该开关默认关闭。
+
+常用开发命令包括 `LocalBotStatus`、`LocalGameStatus` 和 `HideMenu`。
+
+## 目录结构
+
+| 路径 | 内容 |
+| --- | --- |
+| `src/` | 引擎、服务端、客户端和编辑器源码 |
+| `Heroes of Newerth/` | HoN 游戏资源与运行目录 |
+| `Beatopia/` | 上游示例游戏资源 |
+| `lib/` | 随工程提供的第三方 SDK 和库 |
+| `cmake/` | CMake 模块和 Windows 构建辅助文件 |
+| `scripts/windows/` | 构建与启动脚本 |
+| `scripts/validation/` | 原生机器人验证脚本 |
+| `docs/` | 行为说明与保留的上游文档 |
+| `.local/` | 由 Git 忽略的编译产物、缓存、日志和报告 |
+| `upstream.json` | 上游地址和固定版本 |
+
+修改构建方式或支持的功能时，请同步更新中英文 README。
+
+## 上游与来源
+
+cNoH 基于 [shawwn/noh](https://github.com/shawwn/noh) 及其游戏、SDK 仓库继续开发。准确版本和 Lua 机器人参考来源记录在 [upstream.json](upstream.json)。项目保留[上游原始 README](docs/upstream/README.md)、许可证说明和第三方声明。

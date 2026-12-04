@@ -1,0 +1,26 @@
+{
+  "project": "cNoH",
+  "source_layout": "vendored; all source and game data tracked by one repository",
+  "upstream": {
+    "engine": {
+      "url": "https://github.com/shawwn/noh.git",
+      "commit": "30cdfee2c4467757afe2296994b7a68917ad419d"
+    },
+    "lib": {
+      "url": "https://github.com/shawwn/noh-lib",
+      "commit": "b076eb3111690229044a8c45810f465efaff4abe"
+    },
+    "Heroes of Newerth": {
+      "url": "https://github.com/shawwn/noh-game",
+      "commit": "f6de9c78a3dd41308bdc894ecbc2c6dd0c71a03c"
+    },
+    "Beatopia": {
+      "url": "https://github.com/shawwn/noh-beatopia",
+      "commit": "afa63567d4a4fa1b104e126ee0fe63411e10215c"
+    }
+  },
+  "bot_reference": {
+    "url": "https://github.com/honteam/Heroes-of-Newerth-Bots",
+    "commit": "566be1a8bcf9458c68ccae7e07380392ba948ed5"
+  }
+}

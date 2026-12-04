@@ -1,0 +1,55 @@
+# Local tools, builds, reports and machine settings
+/.local/
+/build/
+/build-*/
+/out/
+/dist/
+/.idea/
+/.vs/
+/.vscode/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+compile_commands.json
+install_manifest.txt
+build.ninja
+.ninja_*
+__pycache__/
+*.pyc
+*.log
+*.tmp
+*.bak
+*.user
+Thumbs.db
+.DS_Store
+
+# Generated native binaries
+*.exe
+*.dll
+*.so
+*.so.*
+*.dylib
+*.lib
+*.a
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.pch
+*.gch
+
+# These are upstream SDK inputs, including supplied platform libraries.
+!/lib/**
+
+# Generated game scripts and caches; keep scripts/local-bot-match.cfg.
+/Heroes of Newerth/game/scripts/*-validation.cfg
+/Heroes of Newerth/game/scripts/*-request.cfg
+/Heroes of Newerth/game/scripts/local-bot-match.cfg
+**/shadercache/
+**/texturecache/
+**/screenshots/
+**/replays/
+**/crashdumps/
+
+# Game .mdf materials and map data are source assets, not build artifacts.
