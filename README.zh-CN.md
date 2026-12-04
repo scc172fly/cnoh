@@ -29,7 +29,7 @@ cNoH 是在 NoH 基础上继续维护的开发工程，包含本地英雄机器�
 
 Windows 构建脚本使用 Visual Studio C++ 工具和 MSVC v143（14.3x 或 14.4x）、Windows SDK、CMake 3.22 或更新版本、Ninja、vcpkg。随工程提供的 SDK 文件保留在 `lib/` 中。
 
-脚本默认使用旁边 `_local` 目录中已准备好的工具链，也会从 `PATH` 查找 CMake 和 Ninja；vcpkg 可以通过 `VCPKG_ROOT` 指定。使用其他工具目录时：
+脚本默认从项目内的 `.local/tools/` 查找工具链，并将依赖缓存放在 `.local/cache/`。也可以从 `PATH` 查找 CMake 和 Ninja，通过 `VCPKG_ROOT` 指定 vcpkg。使用其他工具目录时：
 
 ```powershell
 powershell.exe -NoProfile -File .\scripts\windows\build.ps1 -ToolRoot C:\cnoh-tools

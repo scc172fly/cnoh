@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
-if (-not $ToolRoot) { $ToolRoot = Join-Path (Split-Path $projectRoot) '_local' }
+if (-not $ToolRoot) { $ToolRoot = Join-Path $projectRoot '.local' }
 if (-not $BuildRoot) { $BuildRoot = Join-Path $projectRoot '.local\build\win64' }
 $logRoot = Join-Path $projectRoot '.local\logs'
 New-Item -ItemType Directory -Path $logRoot -Force | Out-Null

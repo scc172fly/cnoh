@@ -29,7 +29,7 @@ The workspace-level launch shortcuts also point to this checkout.
 
 The Windows helper uses Visual Studio C++ tools with MSVC v143 (14.3x or 14.4x), a Windows SDK, CMake 3.22 or newer, Ninja, and vcpkg. The supplied SDK files remain under `lib/`.
 
-By default, the helper uses the prepared toolchain in the sibling `_local` directory. CMake and Ninja can also be found on `PATH`, and vcpkg can be supplied through `VCPKG_ROOT`. To choose another tool directory:
+By default, the helper looks for the toolchain in `.local/tools/` and stores dependency caches in `.local/cache/`. CMake and Ninja can also be found on `PATH`, and vcpkg can be supplied through `VCPKG_ROOT`. To choose another tool directory:
 
 ```powershell
 powershell.exe -NoProfile -File .\scripts\windows\build.ps1 -ToolRoot C:\cnoh-tools
