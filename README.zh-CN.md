@@ -8,22 +8,20 @@ cNoH 是在 NoH 基础上继续维护的开发工程，包含本地英雄机器�
 
 ## Windows 快速开始
 
-在已经准备好工具链的本机环境中，从仓库根目录运行：
+在 64 位 Windows 上，双击项目根目录的 [Build-Run-cNoH.cmd](Build-Run-cNoH.cmd)。脚本会补齐缺少的构建工具、编译游戏，并在 Caldavar 启动 Hammerstorm 对战 Pyromancer（火女）的本地 1v1。修改代码后再次双击同一个文件即可。重新构建前先退出正在运行的 cNoH。
 
-```powershell
-.\Build-cNoH.cmd
-.\Start-Bot-Match.cmd
-```
-
-机器人启动器会在 Caldavar 地图创建本地 1v1 对局，由玩家控制 Hammerstorm，对战 Pyromancer（火女）。如果需要打开游戏主菜单，运行 `Start-cNoH.cmd`。
+首次运行需要联网。脚本根据需要下载 CMake、Ninja、vcpkg 和便携 Git，再由 vcpkg 安装 `vcpkg.json` 声明的库。缺少 MSVC v143 或 Windows SDK 时，脚本会启动微软的 Visual Studio Build Tools 安装程序。看到 Windows 管理员授权提示时确认即可。安装程序如果要求重启，重启后再次双击同一个文件。后续运行会复用已安装的工具和缓存。
 
 | 入口 | 用途 |
 | --- | --- |
-| `Build-cNoH.cmd` | 配置并编译 NoH 目标 |
-| `Start-Bot-Match.cmd` | 启动本地 1v1 机器人对局 |
-| `Start-cNoH.cmd` | 正常打开游戏 |
+| `Build-Run-cNoH.cmd` | 准备依赖、编译并启动本地 1v1 |
+| `Build-cNoH.cmd` | 使用已准备的工具编译 |
+| `Start-Bot-Match.cmd` | 使用上次编译结果启动本地 1v1 |
+| `Start-cNoH.cmd` | 使用上次编译结果打开主菜单 |
 
-工作区父目录中的启动快捷脚本也已指向本工程。
+在同一个工程目录里用 `git switch dev` 切到开发分支，用 `git switch main` 切回主分支。两个分支共用该目录内的 `.local`。
+
+失败时，一键构建窗口会保留错误信息。依赖准备和启动过程记录在 `.local/logs/build-and-run.log`，CMake 配置和编译输出分别在 `.local/logs/configure.log` 和 `.local/logs/build.log`。
 
 ### 构建要求
 

@@ -8,22 +8,20 @@ The original NoH source remains a separate upstream reference. Work on this cNoH
 
 ## Quick start on Windows
 
-On the prepared Windows workspace, run these commands from the repository root:
+On 64-bit Windows, double-click [Build-Run-cNoH.cmd](Build-Run-cNoH.cmd) in the checkout. It prepares the missing build tools, builds the game, and starts a local Hammerstorm versus Pyromancer match on Caldavar. After editing code, run the same file again. Close any running cNoH game before rebuilding.
 
-```powershell
-.\Build-cNoH.cmd
-.\Start-Bot-Match.cmd
-```
-
-The bot launcher creates a local Hammerstorm versus Pyromancer match on Caldavar. To open the main menu instead, run `Start-cNoH.cmd`.
+The first run needs internet access. The script downloads CMake, Ninja, vcpkg, and portable Git if needed, and vcpkg installs the libraries declared in `vcpkg.json`. If MSVC v143 or the Windows SDK is missing, the script opens the Microsoft Visual Studio Build Tools installer. Approve the Windows administrator prompt if shown. If the installer asks for a restart, run the same file again after restarting. Later runs reuse installed tools and cached dependencies.
 
 | Entry point | Purpose |
 | --- | --- |
-| `Build-cNoH.cmd` | Configure and compile the NoH target |
-| `Start-Bot-Match.cmd` | Start a local 1v1 bot match |
-| `Start-cNoH.cmd` | Open the game normally |
+| `Build-Run-cNoH.cmd` | Prepare dependencies, build, and start a local 1v1 match |
+| `Build-cNoH.cmd` | Build with the prepared tools |
+| `Start-Bot-Match.cmd` | Start a local 1v1 match using the last build |
+| `Start-cNoH.cmd` | Open the main menu using the last build |
 
-The workspace-level launch shortcuts also point to this checkout.
+Use `git switch dev` for development and `git switch main` for the main branch in the same checkout. Both branches reuse its `.local` directory.
+
+If a step fails, the one-click window stays open with the error. Preparation and launcher messages are in `.local/logs/build-and-run.log`. CMake and compiler output are in `.local/logs/configure.log` and `.local/logs/build.log`.
 
 ### Build requirements
 
