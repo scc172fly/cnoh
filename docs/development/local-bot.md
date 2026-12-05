@@ -1,7 +1,7 @@
 # Local practice bot
 
 The local/practice server can fill an empty opposing team with a Pyromancer bot.
-It follows Caldavar's middle lane, attacks creeps, heroes and towers, retreats to
+It follows Caldavar's middle lane, attacks creeps, heroes and objectives, retreats to
 the fountain to recover, and returns after respawning. It upgrades skills and
 uses Pyromancer's spells against heroes. Pyromancer also buys and assembles its
 starting, lane, mid-game and late-game items. Coordinated team play is not
@@ -12,7 +12,9 @@ The shopping policy follows `pyromancer_main.lua` and `behaviorLib.lua` from
 It reuses owned components, chooses the cheapest remaining recipe variant, waits
 until the next goal is affordable, and uses normal shop transactions and recipe
 assembly. It shops at the fountain, walks to its side's secret shop for restricted
-components, then returns home to combine and organize equipment. Shopping progress
+components, then returns home to combine and organize equipment. It finishes
+recovering from the current fountain trip before setting out for the secret shop.
+Shopping progress
 survives death; the most useful six assembled items are carried, with boots and
 Portal Key prioritized. Obsolete cheap items can be sold if all storage is full;
 reserved components and expensive gear are protected. Purchases obey normal gold,
@@ -69,6 +71,11 @@ outside attack range, with a six-second target cooldown. Defensive control and
 blink remain available while escaping. The threat module is independent of
 Pyromancer; other heroes still need their own skill/item policy and validation.
 
+The mid-lane spawners identify the opposing melee and ranged barracks. The bot
+can attack them once their protections fall. The exposed enemy base has the
+highest target priority within the bot's search range. Ordinary attackability,
+visibility, tower aggro and safe approach checks still apply.
+
 After building, launch `NoH` with `-autoexec "Exec /scripts/local-bot-match.cfg"`
 for a one-player Hammerstorm versus Pyromancer match. On this Windows workspace,
 `Start-Bot-Match.cmd` in this repository uses the prepared build.
@@ -113,3 +120,20 @@ Developer console commands:
   retreat/resume counts, rejected tower approaches, chase breaks, and probes.
 
 The controller is restricted to local/practice hosting and is inactive in replays.
+
+## Full-match validation
+
+After building, run the match validator from the repository root.
+
+```powershell
+python -X utf8 scripts/validation/validate-bot-match.py
+python -X utf8 scripts/validation/validate-bot-match.py --opponent auto --label bot-match-active
+```
+
+The default run keeps Hammerstorm in the fountain and requires Pyromancer to
+damage the enemy base and win through the normal match result. The auto run
+enables the practice controller for Hammerstorm and accepts either team as the
+winner. Both run in the private validation profile on port 11985. The report
+includes phase changes, hero activity, objective damage and the engine's winner.
+Game and console logs are saved under `.local/logs/`. A full run can take
+several minutes even with the test time scale.

@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory=$true)]
-    [ValidateSet('cnoh-bot-items-validation','cnoh-bot-sustain-validation','cnoh-bot-shop-validation','cnoh-bot-danger-validation')]
+    [ValidateSet('cnoh-bot-items-validation','cnoh-bot-sustain-validation','cnoh-bot-shop-validation','cnoh-bot-danger-validation','cnoh-bot-match-validation')]
     [string]$Profile,
     [string]$BuildRoot = ''
 )
@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 if (-not $BuildRoot) { $BuildRoot = Join-Path $projectRoot '.local\build\win64' }
 $testGames = @(Get-CimInstance Win32_Process -Filter "Name='NoH.exe'" |
-    Where-Object { $_.CommandLine -match '-config (cnoh|codex)-bot-(items|sustain|shop|danger)-validation' })
+    Where-Object { $_.CommandLine -match '-config (cnoh|codex)-bot-(items|sustain|shop|danger|match)-validation' })
 if ($testGames) { throw 'Another native bot validation is running.' }
 $testPort = 11985
 $listeners = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveUdpListeners()

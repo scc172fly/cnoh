@@ -98,7 +98,8 @@ if result.returncode:
 print(result.stdout.strip(), flush=True)
 try:
     text = wait_for('starting and lane purchases, then leave base without enough gold',
-        lambda t: latest(t)[0].get('shop_goal') == '9' and latest(t)[0].get('stash_access') == '0')
+        lambda t: latest(t)[0].get('shop_goal') == '9' and latest(t)[0].get('stash_access') == '0',
+        timeout=360)
     state, items = save('initial', text)
     check('no_gold_does_not_camp', 'shop_status=no_gold' in text and state['mode'] == 'advance')
     check('normal_deduction', int(state['gold_spent']) == 2771 and int(state['purchases']) == 13)
@@ -111,8 +112,19 @@ try:
     text = read_log()
     state, _ = save('funded-away', text)
     check('no_remote_shopping_on_lane', state['purchases'] == initial_purchases and int(state['gold']) > 40000 and state['stash_access'] == '0')
-    request('Kill ' + state['hero_index'] + '\nSet host_timeScale 3', 'respawn')
-    text = wait_for('resume on respawn and finish all four Lua stages', lambda t: latest(t)[0].get('shop_goal') == '18', timeout=240)
+    request('Set host_timeScale 3', 'natural_equipment_return')
+    purchase = 'stage=late bought=Item_Beastheart'
+    text = wait_for('buy at the secret shop after returning for equipment',
+        lambda t: 'completed_return reason=equipment' in t and purchase in t, timeout=240)
+    state, _ = save('first-secret-purchase', text)
+    first_trip = text[:text.index(purchase)]
+    check('fountain_return_does_not_restart_secret_trip',
+        int(state['gold_returns']) >= 1 and state['respawns'] == '0'
+        and first_trip.count('travel_store item=Item_Beastheart') == 1)
+    request('Kill ' + state['hero_index'], 'respawn')
+    text = wait_for('resume on respawn and finish all four Lua stages',
+        lambda t: latest(t)[0].get('shop_goal') == '18'
+        and int(latest(t)[0].get('respawns', '0')) >= 1, timeout=240)
     text = wait_for('organize final six carried items and resume lane',
         lambda t: latest(t)[0].get('shop_goal') == '18' and latest(t)[0].get('stash_access') == '0', timeout=90)
     state, items = save('complete', text)

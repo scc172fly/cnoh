@@ -2,7 +2,9 @@
 #include "game_server_common.h"
 #include "c_gameserver.h"
 #include "../hon_shared/c_player.h"
+#include "../hon_shared/c_entitycreepspawner.h"
 #include "../hon_shared/i_heroentity.h"
+#include "../hon_shared/i_buildingentity.h"
 #include "../hon_shared/i_entityability.h"
 #include "../hon_shared/i_entityitem.h"
 #include "../hon_shared/i_entitystate.h"
@@ -56,7 +58,10 @@ bool CGameServer::SetupLocalHeroBotDangerTest(int iClientNumber, const tstring &
         return true;
     }
     const tstring sCases(_T(" duel low_health weak_enemy high_level outnumbered ally_support dead_support distant_support invisible illusion ally recent_damage creep_aggro tower_approach tower_chase tower_cover tower_aggro tower_projectile chase_distance chase_time retreat_hex retreat_blink channel base_return "));
-    if (sCases.find(SPACE + sScenario + SPACE) == tstring::npos) return false;
+    const bool bProtectedBase(sScenario == _T("protected_base"));
+    const bool bExposedBarracks(sScenario == _T("exposed_barracks"));
+    const bool bObjective(bProtectedBase || bExposedBarracks || sScenario == _T("exposed_base"));
+    if (!bObjective && sCases.find(SPACE + sScenario + SPACE) == tstring::npos) return false;
     SLocalHeroBot &oldBot(m_mapLocalHeroBots[iClientNumber]);
     for (uivector_cit it(oldBot.vDangerTestEntities.begin()); it != oldBot.vDangerTestEntities.end(); ++it)
     { IGameEntity *pUnit(GetEntityFromUniqueID(*it)); if (pUnit != nullptr) DeleteEntity(pUnit); }
@@ -74,6 +79,37 @@ bool CGameServer::SetupLocalHeroBotDangerTest(int iClientNumber, const tstring &
     CVec2f v2Origin(8200.0f, 8200.0f);
     CVec2f v2Enemy(7650.0f, 8200.0f);
     IUnitEntity *pTower(nullptr);
+    IUnitEntity *pObjective(nullptr);
+    if (bObjective)
+    {
+        CTeamInfo *pEnemyTeam(GetTeam(pTarget->GetTeam()));
+        IBuildingEntity *pEnemyBase(pEnemyTeam != nullptr ?
+            GetBuildingEntity(pEnemyTeam->GetBaseBuildingIndex()) : nullptr);
+        if (pEnemyBase == nullptr) return false;
+        pObjective = pEnemyBase;
+        CVec2f v2Front(Normalize(v2Home - pEnemyBase->GetPosition().xy()));
+        if (bExposedBarracks)
+        {
+            const CEntityCreepSpawner *pEnemySpawner(GetEntityFromNameAs<CEntityCreepSpawner>(
+                pTarget->GetTeam() == TEAM_1 ? _T("good_creep2") : _T("bad_creep2")));
+            if (pEnemySpawner == nullptr) return false;
+            pObjective = GetUnitFromUniqueID(pEnemySpawner->GetTargetUID(1));
+            if (pObjective == nullptr) return false;
+            v2Front = Normalize(pObjective->GetPosition().xy() - pEnemyBase->GetPosition().xy());
+        }
+        if (!bProtectedBase)
+        {
+            // Open the objective through the usual map protection links.
+            // Leave fountains and all target selection to the live game.
+            const UnitList &lUnits(GetUnitList());
+            for (UnitList_cit it(lUnits.begin()); it != lUnits.end(); ++it)
+                if ((*it)->IsTower() && pHero->IsEnemy(*it) && (*it)->GetStatus() == ENTITY_STATUS_ACTIVE)
+                    (*it)->Kill();
+        }
+        v2Origin = pObjective->GetPosition().xy() + v2Front * (pHero->GetAttackRange() * 0.78f);
+        v2Enemy = CVec2f(2500.0f, 12000.0f);
+        bot.uiItemTestTargetUID = pObjective->GetUniqueID();
+    }
     if (sScenario.find(_T("tower")) == 0)
     {
         float fBest(FAR_AWAY);
@@ -191,9 +227,10 @@ bool CGameServer::SetupLocalHeroBotDangerTest(int iClientNumber, const tstring &
     if (sScenario == _T("base_return")) pHero->SetHealth(pHero->GetMaxHealth() * 0.20f);
     // Projectiles are produced by a real tower attack during the delay.
     bot.uiNextThink = GetGameTime() + (sScenario == _T("tower_projectile") ? 1000 : 250);
+    IUnitEntity *pObserved(pObjective != nullptr ? pObjective : pTarget);
     Console << _T("LocalBotDangerTest: case=") << sScenario << _T(" time=") << GetGameTime()
-        << _T(" origin=") << pHero->GetPosition() << _T(" target=") << pTarget->GetIndex()
-        << _T(" target_pos=") << pTarget->GetPosition() << _T(" home=") << v2Home
+        << _T(" origin=") << pHero->GetPosition() << _T(" target=") << pObserved->GetIndex()
+        << _T(" target_pos=") << pObserved->GetPosition() << _T(" home=") << v2Home
         << _T(" tower=") << (pTower != nullptr ? pTower->GetIndex() : INVALID_INDEX) << newl;
     return true;
 }

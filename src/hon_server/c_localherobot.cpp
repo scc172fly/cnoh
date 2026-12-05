@@ -6,6 +6,7 @@
 #include "../hon_shared/c_gameinfo.h"
 #include "../hon_shared/c_replaymanager.h"
 #include "../hon_shared/i_heroentity.h"
+#include "../hon_shared/i_buildingentity.h"
 #include "../hon_shared/i_creepentity.h"
 #include "../hon_shared/i_entityability.h"
 #include "../hon_shared/i_entityitem.h"
@@ -243,23 +244,42 @@ void CGameServer::ThinkLocalHeroBots()
             bot.uiMode = DistanceSq(v2Position, v2Home) < SQR(350.0f) ? BOT_HEAL : BOT_RETREAT;
         else
         {
+            const uint uiEnemyTeam(pHero->GetTeam() == TEAM_1 ? TEAM_2 : TEAM_1);
+            CEntityCreepSpawner *pSpawner(GetEntityFromNameAs<CEntityCreepSpawner>(
+                pHero->GetTeam() == TEAM_1 ? _T("good_creep2") : _T("bad_creep2")));
+            const CEntityCreepSpawner *pEnemySpawner(pSpawner != nullptr ?
+                GetEntityFromUniqueIDAs<CEntityCreepSpawner>(pSpawner->GetTargetUID(3)) : nullptr);
             float fBestScore(-FAR_AWAY);
             for (UnitList_cit unit(lUnits.begin()); unit != lUnits.end(); ++unit)
             {
                 IUnitEntity *pEnemy(*unit);
-                if (pEnemy->GetTeam() != (pPlayer->GetTeam() == TEAM_1 ? TEAM_2 : TEAM_1) ||
-                    pEnemy->GetStatus() != ENTITY_STATUS_ACTIVE || !pHero->CanSee(pEnemy))
+                if (pEnemy->GetTeam() != uiEnemyTeam || pEnemy->GetStatus() != ENTITY_STATUS_ACTIVE)
                     continue;
                 const float fDistanceSq(DistanceSq(v2Position, pEnemy->GetPosition().xy()));
-                if (fDistanceSq > SQR(1000.0f) || !pHero->ShouldTarget(pEnemy))
+                if (fDistanceSq > SQR(1000.0f))
                     continue;
-                if (pEnemy->IsBuilding() && (!pEnemy->IsTower() ||
-                    !LocalHeroBotTowerCovered(pHero, pEnemy, v2Position)))
-                    continue;
-                if (!pEnemy->IsHero() && !pEnemy->IsCreep() && !pEnemy->IsTower())
+
+                const IBuildingEntity *pBuilding(pEnemy->GetAsBuilding());
+                const bool bBase(pBuilding != nullptr && pBuilding->GetIsBase());
+                // Some original barracks definitions have no IsRax flag. Lane
+                // spawners already link the actual structures used by each wave.
+                const bool bBarracks(pBuilding != nullptr && pEnemySpawner != nullptr &&
+                    (pEnemy->GetUniqueID() == pEnemySpawner->GetTargetUID(1) ||
+                    pEnemy->GetUniqueID() == pEnemySpawner->GetTargetUID(2)));
+                if (!pEnemy->IsHero() && !pEnemy->IsCreep() && !pEnemy->IsTower() && !bBarracks && !bBase)
                     continue;
                 if (!CanLocalHeroBotEngage(pHero, pEnemy, bot)) continue;
-                float fScore((pEnemy->IsHero() ? 1000.0f : pEnemy->IsCreep() ? 800.0f : 300.0f) - sqrt(fDistanceSq));
+                if (pEnemy->IsTower() && !LocalHeroBotTowerCovered(pHero, pEnemy, v2Position))
+                    continue;
+
+                // An exposed base can end the match. Attackability and defenses
+                // have already been checked by CanLocalHeroBotEngage.
+                float fPriority(300.0f);
+                if (bBase) fPriority = 1900.0f;
+                else if (pEnemy->IsHero()) fPriority = 1000.0f;
+                else if (pEnemy->IsCreep()) fPriority = 800.0f;
+                else if (bBarracks) fPriority = 350.0f;
+                float fScore(fPriority - sqrt(fDistanceSq));
                 if (pEnemy->GetUniqueID() == bot.uiTargetUID)
                     fScore += 100.0f;
                 if (fScore > fBestScore)
@@ -281,8 +301,6 @@ void CGameServer::ThinkLocalHeroBots()
             }
             else
             {
-                CEntityCreepSpawner *pSpawner(GetEntityFromNameAs<CEntityCreepSpawner>(
-                    pHero->GetTeam() == TEAM_1 ? _T("good_creep2") : _T("bad_creep2")));
                 if (pSpawner == nullptr)
                 {
                     bot.uiMode = BOT_WAIT;

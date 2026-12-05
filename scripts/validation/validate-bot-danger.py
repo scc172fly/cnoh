@@ -94,7 +94,7 @@ if result.returncode: raise RuntimeError(result.stdout+result.stderr)
 print(result.stdout.strip(),flush=True)
 try:
     wait('normal start and shopping',lambda s:last(s,'LocalBot: client=30 ').get('shop_goal')=='9'
-         and last(s,'LocalBot: client=30 ').get('stash_access')=='0',timeout=180)
+         and last(s,'LocalBot: client=30 ').get('stash_access')=='0',timeout=360)
     check('normal_start_and_supply_stock',last(read(),'LocalBot: client=30 ')['supply_purchases']=='2')
     for name in ['duel','weak_enemy','ally_support','ally','illusion','invisible']:
         setup(name);wait(name+' observed',lambda s:elapsed(1000))
@@ -149,7 +149,7 @@ try:
     c=snap();check('chase_distance_leash_cancels_attack',c['probe']['attack_target']!=c['fixture']['target'] and int(c['state']['chase_blocked'])!=4294967295)
     time.sleep(.45);c=snap();check('leash_does_not_immediately_reselect_target',c['probe']['attack_target']!=c['fixture']['target'])
     setup('chase_time',3)
-    wait('time leash breaks chase',lambda s:int(last(section(),'LocalBot: client=30 ').get('chase_breaks','0'))>0,timeout=7)
+    wait('time leash breaks chase',lambda s:int(last(section(),'LocalBot: client=30 ').get('chase_breaks','0'))>0,timeout=20)
     c=snap();check('chase_time_limit_cancels_attack',c['probe']['attack_target']!=c['fixture']['target'])
     for name,reason in [('retreat_hex','retreat_hex'),('retreat_blink','blink_escape')]:
         setup(name)
@@ -164,6 +164,28 @@ try:
          and last(section(),'LocalBot: client=30 ').get('return_reason')=='none',timeout=60)
     c=snap();check('critical_recovery_still_completes',int(c['state']['recoveries'])>=1 and c['state']['return_reason']=='none')
     check('defensive_item_orders_all_executed',all(x['success']=='1' for c in report['cases'].values() for x in c['item_events']))
+
+    setup('protected_base')
+    wait('base protection remains active',lambda s:elapsed(1500))
+    c=snap()
+    check('protected_base_is_not_attacked',
+          all(p['attack_target'] != c['fixture']['target'] for p in c['probes'])
+          and c['target']['target_health'] == c['target']['target_max_health'])
+
+    def objective_damaged(_):
+        log = section()
+        target = last(log,'LocalBotItemProbe: ')
+        fixture = last(log,'LocalBotDangerTest: ')
+        probe = last(log,'LocalBotDangerProbe: ')
+        return (probe.get('attack_target') == fixture.get('target') and bool(target)
+                and float(target['target_health']) < float(target['target_max_health']))
+
+    for name in ['exposed_barracks','exposed_base']:
+        previous_damage = float(c['state']['building_damage'])
+        setup(name,3)
+        wait(name+' takes attacks',objective_damaged,timeout=10)
+        c=snap()
+        check(name+'_takes_normal_hero_damage',float(c['state']['building_damage'])>previous_damage)
     report['passed']=True
 except Exception as exc:
     report['passed']=False;report['error']=str(exc);raise

@@ -138,6 +138,13 @@ bool CGameServer::SustainLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, cons
             Console << _T("LocalBotSustain: client=") << pPlayer->GetClientNumber() << _T(" completed_return reason=")
                 << bot.sReturnReason << _T(" health=") << pHero->GetHealthPercent() << _T(" mana=") << pHero->GetManaPercent() << newl;
             bot.sReturnReason = _T("none");
+            if (bot.sShopStatus == _T("recover_before_store"))
+            {
+                // Give shopping the next decision before issuing a lane order
+                // that could take the hero out of stash range.
+                bot.uiNextShop = uiNow;
+                return true;
+            }
         }
         return false;
     }

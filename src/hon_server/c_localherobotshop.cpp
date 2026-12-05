@@ -403,6 +403,15 @@ bool CGameServer::ShopLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, SLocalH
                     std::find(pSecret->GetItems().begin(), pSecret->GetItems().end(), sBuy) != pSecret->GetItems().end() &&
                     pHero->GetHealthPercent() >= 0.85f)
                 {
+                    // Sustain must finish the committed fountain return before
+                    // a new journey can start. Otherwise the active retreat
+                    // cancels the store trip and shopping immediately retries.
+                    if (bot.bRetreating)
+                    {
+                        bot.sShopStatus = _T("recover_before_store");
+                        return false;
+                    }
+
                     // Reserve a real backpack slot before leaving stash range.
                     int iEmpty(-1), iStash(-1), iStore(-1), iWorst(INT_MAX);
                     for (int iSlot(INVENTORY_START_BACKPACK); iSlot <= INVENTORY_END_BACKPACK; ++iSlot)
