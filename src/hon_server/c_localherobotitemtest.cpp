@@ -133,6 +133,16 @@ bool CGameServer::SetupLocalHeroBotItemTest(int iClientNumber, const tstring &sS
     };
     Place(pHero, v2Origin);
     Place(pTarget, v2Origin + CVec2f(fDistance, 0.0f));
+    if (bBattery)
+    {
+        // The restoration check compares health immediately before and after
+        // the cast. Keep a normal lane wave from damaging the hero in between.
+        const UnitList &lUnits(GetUnitList());
+        for (IUnitEntity *pUnit : lUnits)
+            if (pUnit->IsCreep() && pHero->IsEnemy(pUnit) && pUnit->GetStatus() == ENTITY_STATUS_ACTIVE &&
+                DistanceSq(pUnit->GetPosition().xy(), v2Origin) < SQR(1800.0f))
+                pUnit->Kill();
+    }
 
     int iSlot(INVENTORY_START_BACKPACK);
     auto Give = [&](const tstring &sItem, bool bAssembled = true, bool bStash = false) -> IEntityItem*
