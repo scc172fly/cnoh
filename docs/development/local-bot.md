@@ -162,4 +162,5 @@ The report includes phase changes, hero activity, objective damage and the
 engine's winner.
 Game and console logs are saved under `.local/logs/`. A full run can take
 several minutes with the test time scale. The validation uses the normal
-battlefield renderer.
+battlefield renderer, leaves the cursor free to move between windows and
+disables camera edge scrolling.
