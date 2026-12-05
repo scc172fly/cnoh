@@ -1,8 +1,11 @@
 """Run a native local 1v1 from hero selection through the ordinary match result."""
 
 import argparse
+import ctypes
+from ctypes import wintypes
 from hashlib import sha256
 import json
+import msvcrt
 from pathlib import Path
 import re
 import subprocess
@@ -25,6 +28,24 @@ OBJECTIVE_EVENT = re.compile(
 BOT_BASE_DAMAGE = re.compile(r'^DAMAGE\b.*\bplayer:30\b.*\btarget:"Building_LegionBase"')
 ACTIVE = 6
 ENDED = 7
+SYNCHRONIZE = 0x00100000
+WAIT_TIMEOUT = 258
+
+
+def open_game_process(launcher_output):
+    started = re.search(r"process ID: (\d+)", launcher_output)
+    if not started:
+        raise RuntimeError(f"Missing game process ID in {launcher_output!r}")
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    process = kernel.OpenProcess(SYNCHRONIZE, False, int(started[1]))
+    if not process:
+        raise ctypes.WinError(ctypes.get_last_error())
+    return kernel, process
 
 
 def read_log(path):
@@ -92,6 +113,7 @@ Goto poll
     if launched.returncode:
         raise RuntimeError(launched.stdout + launched.stderr)
     print(launched.stdout.strip(), flush=True)
+    kernel, process = open_game_process(launched.stdout)
 
     started = time.monotonic()
     deadline = started + 450
@@ -100,6 +122,9 @@ Goto poll
     indexed = 0
     try:
         while time.monotonic() < deadline:
+            if kernel.WaitForSingleObject(process, 0) != WAIT_TIMEOUT:
+                report["process_exited_early"] = True
+                return report
             console = read_log(PROFILE_DIR / "console.log")
             marker = start_marker.search(console)
             if not marker:
@@ -187,7 +212,12 @@ Goto poll
             stem.with_suffix(".console.log").write_text(read_log(PROFILE_DIR / "console.log"), encoding="utf-8")
             stem.with_suffix(".game.log").write_text(native, encoding="utf-8")
         finally:
-            send(token, "quit", "Set host_timeScale 1", "Quit")
+            try:
+                if kernel.WaitForSingleObject(process, 0) == WAIT_TIMEOUT:
+                    send(token, "quit", "Set host_timeScale 1", "Quit")
+                    kernel.WaitForSingleObject(process, 20000)
+            finally:
+                kernel.CloseHandle(process)
         print(f"Report: {stem.with_suffix('.json')}", flush=True)
 
 
@@ -200,7 +230,14 @@ def main():
     args = parser.parse_args()
     if args.minutes <= 0 or not re.fullmatch(r"[a-zA-Z0-9_-]+", args.label):
         parser.error("provide positive minutes and a report label of letters, digits, underscores or hyphens")
-    report = run(args)
+    OUT.mkdir(parents=True, exist_ok=True)
+    with (OUT / "bot-match-validation.lock").open("a+b") as lock:
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            parser.exit(1, "A local match validation is already running.\n")
+        report = run(args)
     if not report["passed"]:
         parser.exit(1, "The match did not reach the expected result. See the validation report.\n")
 

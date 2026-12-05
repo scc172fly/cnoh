@@ -57,11 +57,14 @@ bool CGameServer::SetupLocalHeroBotDangerTest(int iClientNumber, const tstring &
         Console << _T("LocalBotDangerTestAction: action=") << sScenario << _T(" time=") << GetGameTime() << newl;
         return true;
     }
-    const tstring sCases(_T(" duel low_health weak_enemy high_level outnumbered ally_support dead_support distant_support invisible illusion ally recent_damage creep_aggro tower_approach tower_chase tower_cover tower_aggro tower_projectile chase_distance chase_time retreat_hex retreat_blink channel base_return "));
+    const tstring sCases(_T(" duel low_health weak_enemy high_level outnumbered ally_support dead_support distant_support invisible illusion ally recent_damage creep_aggro tower_approach tower_chase tower_cover tower_edge_cover tower_aggro tower_projectile chase_distance chase_time retreat_hex retreat_blink channel base_return "));
+    const bool bEdgeCover(sScenario == _T("tower_edge_cover"));
     const bool bProtectedBase(sScenario == _T("protected_base"));
     const bool bExposedBarracks(sScenario == _T("exposed_barracks"));
     const bool bObjective(bProtectedBase || bExposedBarracks || sScenario == _T("exposed_base"));
-    if (!bObjective && sCases.find(SPACE + sScenario + SPACE) == tstring::npos) return false;
+    const bool bWave(sScenario == _T("wave_cluster") || sScenario == _T("wave_sparse") ||
+        sScenario == _T("wave_low_mana") || sScenario == _T("wave_enemy"));
+    if (!bObjective && !bWave && sCases.find(SPACE + sScenario + SPACE) == tstring::npos) return false;
     SLocalHeroBot &oldBot(m_mapLocalHeroBots[iClientNumber]);
     for (uivector_cit it(oldBot.vDangerTestEntities.begin()); it != oldBot.vDangerTestEntities.end(); ++it)
     { IGameEntity *pUnit(GetEntityFromUniqueID(*it)); if (pUnit != nullptr) DeleteEntity(pUnit); }
@@ -123,17 +126,27 @@ bool CGameServer::SetupLocalHeroBotDangerTest(int iClientNumber, const tstring &
         if (pTower == nullptr) return false;
         bot.uiDangerTestTowerUID = pTower->GetUniqueID();
         const CVec2f v2Front(Normalize(v2Home - pTower->GetPosition().xy()));
-        v2Origin = pTower->GetPosition().xy() + v2Front * (pTower->GetAttackRange() +
-            ((sScenario == _T("tower_approach") || sScenario == _T("tower_chase")) ? 300.0f : -200.0f));
+        const float fOffset(bEdgeCover ? 260.0f :
+            (sScenario == _T("tower_approach") || sScenario == _T("tower_chase")) ? 300.0f : -200.0f);
+        v2Origin = pTower->GetPosition().xy() + v2Front * (pTower->GetAttackRange() + fOffset);
         v2Enemy = sScenario == _T("tower_chase") ? pTower->GetPosition().xy() :
             pTower->GetPosition().xy() - v2Front * 2000.0f;
         pTower->GetBrain().Killed(); pTower->GetBrain().Init();
     }
     if (sScenario == _T("chase_distance") || sScenario == _T("chase_time")) v2Enemy = v2Origin - CVec2f(900.0f, 0.0f);
     if (sScenario == _T("base_return")) { v2Origin = CVec2f(12000.0f, 12000.0f); v2Enemy = CVec2f(5000.0f, 12000.0f); }
+    if (bWave)
+    {
+        v2Enemy = sScenario == _T("wave_enemy") ? v2Origin - CVec2f(950.0f, 0.0f) : CVec2f(2500.0f, 12000.0f);
+        IEntityAbility *pWave(pHero->GetAbility(0));
+        if (pWave == nullptr) return false;
+        if (pWave->GetLevel() == 0 && pWave->CanLevelUp()) pWave->LevelUp();
+        pWave->ResetCooldown();
+    }
     Place(pHero, v2Origin); Place(pTarget, v2Enemy);
     pHero->SetHealth(pHero->GetMaxHealth()); pHero->SetMana(pHero->GetMaxMana());
     pTarget->SetHealth(pTarget->GetMaxHealth()); pTarget->SetMana(pTarget->GetMaxMana());
+    if (sScenario == _T("wave_low_mana")) pHero->SetMana(pHero->GetMaxMana() * 0.35f);
     if (sScenario == _T("low_health") || sScenario == _T("weak_enemy")) pHero->SetHealth(pHero->GetMaxHealth() * 0.55f);
     if (sScenario == _T("weak_enemy") || sScenario == _T("recent_damage")) pTarget->SetHealth(pTarget->GetMaxHealth() * 0.20f);
     if (sScenario == _T("high_level")) pTarget->SetExperience(pTarget->GetExperienceForLevel(15));
@@ -163,6 +176,16 @@ bool CGameServer::SetupLocalHeroBotDangerTest(int iClientNumber, const tstring &
         bot.vDangerTestEntities.push_back(pUnit->GetUniqueID());
         return pUnit;
     };
+    if (bWave)
+    {
+        const uint uiCreeps(sScenario == _T("wave_sparse") ? 2 : 3);
+        for (uint ui(0); ui < uiCreeps; ++ui)
+        {
+            IUnitEntity *pCreep(Spawn(_T("Creep_LegionMelee"), pTarget->GetTeam(),
+                v2Origin - CVec2f(400.0f + 60.0f * ui, (float(ui) - 1.0f) * 24.0f)));
+            if (pCreep != nullptr) pCreep->SetHealth(45.0f);
+        }
+    }
     if (sScenario == _T("outnumbered") || sScenario == _T("ally_support") ||
         sScenario == _T("dead_support") || sScenario == _T("distant_support") ||
         sScenario == _T("retreat_hex") || sScenario == _T("retreat_blink"))
@@ -187,11 +210,12 @@ bool CGameServer::SetupLocalHeroBotDangerTest(int iClientNumber, const tstring &
     if (pTower != nullptr && sScenario != _T("tower_approach") && sScenario != _T("tower_chase"))
     {
         const CVec2f v2Front(Normalize(v2Home - pTower->GetPosition().xy()));
+        const float fCoverDistance(bEdgeCover ? 470.0f : 170.0f);
         IUnitEntity *pFirstCover(nullptr);
         for (uint ui(0); ui < 3; ++ui)
         {
             IUnitEntity *pCreep(Spawn(_T("Creep_HellbourneMelee"), pHero->GetTeam(),
-                pTower->GetPosition().xy() + v2Front * 170.0f + CVec2f(45.0f * ui, -45.0f * ui)));
+                pTower->GetPosition().xy() + v2Front * fCoverDistance + CVec2f(45.0f * ui, -45.0f * ui)));
             if (pCreep != nullptr)
             {
                 if (pFirstCover == nullptr) pFirstCover = pCreep;
@@ -231,6 +255,8 @@ bool CGameServer::SetupLocalHeroBotDangerTest(int iClientNumber, const tstring &
     Console << _T("LocalBotDangerTest: case=") << sScenario << _T(" time=") << GetGameTime()
         << _T(" origin=") << pHero->GetPosition() << _T(" target=") << pObserved->GetIndex()
         << _T(" target_pos=") << pObserved->GetPosition() << _T(" home=") << v2Home
+        << _T(" creep_kills=") << pPlayer->GetStat(PLAYER_STAT_CREEP_KILLS)
+        << _T(" building_damage=") << pPlayer->GetFloatStat(PLAYER_STAT_BUILDING_DAMAGE)
         << _T(" tower=") << (pTower != nullptr ? pTower->GetIndex() : INVALID_INDEX) << newl;
     return true;
 }

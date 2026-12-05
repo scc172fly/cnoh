@@ -70,11 +70,16 @@ overrides cover. Hero pursuits stop after 1000 units or eight seconds spent
 outside attack range, with a six-second target cooldown. Defensive control and
 blink remain available while escaping. The threat module is independent of
 Pyromancer; other heroes still need their own skill/item policy and validation.
+Ranged siege approaches account for both units' footprints, matching the attack
+behavior's reach while retaining a margin for movement.
 
 The mid-lane spawners identify the opposing melee and ranged barracks. The bot
 can attack them once their protections fall. The exposed enemy base has the
 highest target priority within the bot's search range. Ordinary attackability,
 visibility, tower aggro and safe approach checks still apply.
+Pyromancer also aims its flame wave along groups of at least three visible
+enemy creeps. It keeps mana in reserve for its stun and skips the wave when
+an enemy hero is nearby or the casting position is inside enemy defenses.
 
 After building, launch `NoH` with `-autoexec "Exec /scripts/local-bot-match.cfg"`
 for a one-player Hammerstorm versus Pyromancer match. On this Windows workspace,

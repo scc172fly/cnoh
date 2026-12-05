@@ -138,6 +138,14 @@ try:
     request('LocalBotDangerTest 30 drop_cover','cover_removed')
     wait('lost cover triggers retreat',lambda s:bool(retreats()));c=snap()
     check('lost_creep_cover_forces_retreat',any(x.get('retreat','').startswith('tower') for x in c['danger']))
+    setup('tower_edge_cover',3)
+    fixture = last(section(),'LocalBotDangerTest: ')
+    start_damage = float(fixture['building_damage'])
+    wait('attack from ranged siege position',
+        lambda s:last(section(),'LocalBotDangerProbe: ').get('attack_target')==fixture['tower']
+        and float(last(section(),'LocalBot: client=30 ').get('building_damage','0'))>start_damage,
+        timeout=14)
+    c=snap();check('ranged_attack_respects_forward_creep_cover',c['probe']['tower_covered']=='1')
     setup('tower_aggro');wait('tower aggro observed',lambda s:bool(retreats()));c=snap()
     check('tower_focus_overrides_creep_cover',any(x.get('retreat') in ('tower_aggro','tower_projectile') for x in c['danger']))
     setup('tower_projectile')
@@ -164,6 +172,22 @@ try:
          and last(section(),'LocalBot: client=30 ').get('return_reason')=='none',timeout=60)
     c=snap();check('critical_recovery_still_completes',int(c['state']['recoveries'])>=1 and c['state']['return_reason']=='none')
     check('defensive_item_orders_all_executed',all(x['success']=='1' for c in report['cases'].values() for x in c['item_events']))
+
+    for name in ['wave_sparse','wave_low_mana','wave_enemy']:
+        setup(name,3)
+        wait(name+' observed',lambda s:elapsed(1800))
+        c=snap()
+        check(name+'_preserves_spell',c['state']['casts']=='0')
+        if name == 'wave_enemy':
+            check('visible_enemy_blocks_wave_clear',int(c['state']['threat_enemies'])>0)
+    setup('wave_cluster',3)
+    initial_kills = int(last(section(),'LocalBotDangerTest: ')['creep_kills'])
+    wait('flame wave clears a real enemy wave',
+        lambda s:int(last(section(),'LocalBot: client=30 ').get('creep_kills','0'))>=initial_kills+3
+        and int(last(section(),'LocalBot: client=30 ').get('casts','0'))>0,timeout=14)
+    c=snap()
+    check('wave_cast_spends_mana_and_kills_creeps',
+          c['state']['casts']=='1' and float(c['target']['mana'])<float(c['target']['max_mana'])-40)
 
     setup('protected_base')
     wait('base protection remains active',lambda s:elapsed(1500))

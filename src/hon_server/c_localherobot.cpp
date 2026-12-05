@@ -21,6 +21,49 @@ namespace
 enum ELocalBotMode { BOT_WAIT, BOT_ADVANCE, BOT_FIGHT, BOT_RETREAT, BOT_HEAL, BOT_DEAD, BOT_EVADE, BOT_SHOP, BOT_SUPPLY, BOT_THREAT };
 const TCHAR *s_asBotModes[] = { _T("waiting"), _T("advance"), _T("fight"),
     _T("retreat"), _T("heal"), _T("dead"), _T("evade_tower"), _T("shop"), _T("recover_supply"), _T("evade_threat") };
+
+bool AimPyromancerWave(IHeroEntity *pHero, IEntityAbility *pWave, const UnitList &lUnits, CVec2f &v2Aim)
+{
+    const CVec2f v2Position(pHero->GetPosition().xy());
+    const uint uiEnemyTeam(pHero->GetTeam() == TEAM_1 ? TEAM_2 : TEAM_1);
+    // The damaging affector travels forward after the cast. Score the central
+    // part of its path so near-edge or out-of-range units do not justify a cast.
+    const float fReach(MIN(pWave->GetRange(), 650.0f));
+    vector<CVec2f> vCreeps;
+    for (UnitList_cit it(lUnits.begin()); it != lUnits.end(); ++it)
+    {
+        IUnitEntity *pUnit(*it);
+        if (!pUnit->IsCreep() || pUnit->GetTeam() != uiEnemyTeam || pUnit->GetStatus() != ENTITY_STATUS_ACTIVE)
+            continue;
+        const CVec2f v2Offset(pUnit->GetPosition().xy() - v2Position);
+        if (v2Offset == V2_ZERO || DotProduct(v2Offset, v2Offset) > SQR(fReach) ||
+            !pHero->CanSee(pUnit) ||
+            !Game.IsValidTarget(pWave->GetTargetScheme(), pWave->GetCastEffectType(), pHero, pUnit, false))
+            continue;
+        vCreeps.push_back(v2Offset);
+    }
+
+    uint uiBest(2);
+    bool bFound(false);
+    for (vector<CVec2f>::const_iterator it(vCreeps.begin()); it != vCreeps.end(); ++it)
+    {
+        const CVec2f v2Direction(Normalize(*it));
+        uint uiHits(0);
+        for (vector<CVec2f>::const_iterator creep(vCreeps.begin()); creep != vCreeps.end(); ++creep)
+        {
+            const float fForward(DotProduct(*creep, v2Direction));
+            if (fForward > 0.0f && DistanceSq(*creep, v2Direction * fForward) <= SQR(90.0f))
+                ++uiHits;
+        }
+        if (uiHits > uiBest)
+        {
+            uiBest = uiHits;
+            v2Aim = v2Position + *it;
+            bFound = true;
+        }
+    }
+    return bFound;
+}
 }
 
 bool CGameServer::IsLocalHeroBotGame() const
@@ -329,32 +372,54 @@ void CGameServer::ThinkLocalHeroBots()
         // Pyromancer's first two spells target a position; the ultimate targets
         // an entity. All actual mana/cooldown/target checks stay in CBAbility.
         bool bCasting(UseLocalHeroBotItems(pHero, pTarget, bTowerDanger, v2Home, bot));
-        if (!bCasting && pTarget != nullptr && pTarget->IsHero() && pHero->GetTypeName() == _T("Hero_Pyromancer") &&
-            !pHero->GetBrain().IsCurrentBehaviorChanneling())
+        if (!bCasting && pTarget != nullptr && pHero->GetTypeName() == _T("Hero_Pyromancer") &&
+            !pHero->GetBrain().IsCurrentBehaviorChanneling() &&
+            (bot.uiLastOrder == INVALID_TIME || GetGameTime() - bot.uiLastOrder >= 1250))
         {
-            const int aiCastSlots[] = { 1, 0, 3 };
-            for (uint ui(0); ui < 3; ++ui)
+            int iSlot(-1);
+            CVec2f v2Aim(pTarget->GetPosition().xy());
+            uint uiTarget(INVALID_INDEX);
+            if (pTarget->IsHero())
             {
-                IEntityAbility *pAbility(pHero->GetAbility(aiCastSlots[ui]));
-                if (pAbility == nullptr || pAbility->GetLevel() == 0 || !pAbility->CanActivate() ||
-                    (aiCastSlots[ui] == 1 && (pTarget->IsStunned() || pTarget->IsImmobilized() || pTarget->IsPerplexed())) ||
-                    DistanceSq(v2Position, pTarget->GetPosition().xy()) > SQR(pAbility->GetRange()))
-                    continue;
-                // Let the previously queued spell reach its action frame.
-                if (bot.uiLastOrder != INVALID_TIME && GetGameTime() - bot.uiLastOrder < 1250)
+                const int aiCastSlots[] = { 1, 0, 3 };
+                for (uint ui(0); ui < 3; ++ui)
+                {
+                    IEntityAbility *pAbility(pHero->GetAbility(aiCastSlots[ui]));
+                    if (pAbility == nullptr || pAbility->GetLevel() == 0 || !pAbility->CanActivate() ||
+                        (aiCastSlots[ui] == 1 && (pTarget->IsStunned() || pTarget->IsImmobilized() || pTarget->IsPerplexed())) ||
+                        DistanceSq(v2Position, v2Aim) > SQR(pAbility->GetRange()))
+                        continue;
+                    iSlot = aiCastSlots[ui];
+                    uiTarget = iSlot == 3 ? pTarget->GetIndex() : INVALID_INDEX;
                     break;
+                }
+            }
+            else if (pTarget->IsCreep() && bot.uiThreatEnemies == 0 &&
+                LocalHeroBotTowerSafe(pHero, v2Position, true))
+            {
+                IEntityAbility *pWave(pHero->GetAbility(0));
+                const IEntityAbility *pStun(pHero->GetAbility(1));
+                const float fStunCost(pStun != nullptr && pStun->GetLevel() > 0 ? pStun->GetCurrentManaCost() : 0.0f);
+                const float fReserve(MAX(fStunCost, pHero->GetMaxMana() * 0.25f));
+                if (pWave != nullptr && pWave->GetLevel() > 0 && pWave->CanActivate() &&
+                    pHero->GetMana() >= pWave->GetCurrentManaCost() + fReserve &&
+                    AimPyromancerWave(pHero, pWave, lUnits, v2Aim))
+                    iSlot = 0;
+            }
+            if (iSlot != -1)
+            {
+                IEntityAbility *pAbility(pHero->GetAbility(iSlot));
                 SUnitCommand cmd(UNITCMD_ABILITY);
                 cmd.iClientNumber = it->first;
-                cmd.uiParam = aiCastSlots[ui];
-                cmd.v2Dest = pTarget->GetPosition().xy();
-                cmd.uiIndex = aiCastSlots[ui] == 3 ? pTarget->GetIndex() : INVALID_INDEX;
+                cmd.uiParam = iSlot;
+                cmd.v2Dest = v2Aim;
+                cmd.uiIndex = uiTarget;
                 pHero->PlayerCommand(cmd);
                 bot.uiLastOrder = GetGameTime();
                 bot.uiActionLockUntil = GetGameTime() + MAX(1250u, pAbility->GetAdjustedCastTime() + 150);
                 bot.uiTargetUID = INVALID_INDEX;
                 ++bot.uiCasts;
                 bCasting = true;
-                break;
             }
         }
 

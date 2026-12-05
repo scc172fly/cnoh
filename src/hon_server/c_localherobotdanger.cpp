@@ -99,7 +99,12 @@ bool CGameServer::CanLocalHeroBotEngage(IHeroEntity *pHero, IUnitEntity *pTarget
         (pTarget->GetUniqueID() == bot.uiBlockedTargetUID && GetGameTime() < bot.uiBlockedTargetUntil))) return false;
     const CVec2f v2Position(pHero->GetPosition().xy());
     const CVec2f v2Target(pTarget->GetPosition().xy());
-    const float fApproach(MAX(0.0f, Distance(v2Position, v2Target) - pHero->GetAttackRange() * 0.85f));
+    // CBAttack includes both unit footprints when calculating its reach.
+    // Keep a small approach margin without requiring a ranged hero to walk
+    // deeper into a tower's range than an actual attack would.
+    const float fReach(pHero->GetAttackRange() +
+        (pHero->GetBounds().GetDim(X) + pTarget->GetBounds().GetDim(X)) * DIAG);
+    const float fApproach(MAX(0.0f, Distance(v2Position, v2Target) - MAX(0.0f, fReach - 50.0f)));
     const CVec2f v2Stand(v2Position + Normalize(v2Target - v2Position) * fApproach);
     if (!LocalHeroBotTowerSafe(pHero, v2Stand, pTarget->IsHero()) ||
         (pTarget->IsHero() && !LocalHeroBotTowerSafe(pHero, v2Position, true))) return false;
