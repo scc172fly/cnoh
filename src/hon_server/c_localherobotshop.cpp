@@ -39,7 +39,33 @@ const SShopGoal s_aPyromancerBuild[] = {
     { _T("late"), _T("Item_Confluence"), 1 },
     { _T("late"), _T("Item_Morph"), 1 }
 };
-const uint NUM_SHOP_GOALS(sizeof(s_aPyromancerBuild) / sizeof(s_aPyromancerBuild[0]));
+const SShopGoal s_aHammerstormBuild[] = {
+    { _T("starting"), _T("Item_RunesOfTheBlight"), 1 },
+    { _T("starting"), _T("Item_IronBuckler"), 1 },
+    { _T("starting"), _T("Item_ManaBattery"), 1 },
+    { _T("lane"), _T("Item_Marchers"), 1 },
+    { _T("lane"), _T("Item_PowerSupply"), 1 },
+    { _T("lane"), _T("Item_Steamboots"), 1 },
+    { _T("mid"), _T("Item_Shield2"), 1 },
+    { _T("mid"), _T("Item_LifeSteal5"), 1 },
+    { _T("late"), _T("Item_Pierce"), 1 }
+};
+
+struct SShopBuild
+{
+    const SShopGoal *pGoals;
+    uint uiCount;
+};
+
+SShopBuild ShopBuildFor(IHeroEntity *pHero)
+{
+    const tstring &sHero(pHero->GetTypeName());
+    if (sHero == _T("Hero_Pyromancer"))
+        return { s_aPyromancerBuild, sizeof(s_aPyromancerBuild) / sizeof(s_aPyromancerBuild[0]) };
+    if (sHero == _T("Hero_Hammerstorm"))
+        return { s_aHammerstormBuild, sizeof(s_aHammerstormBuild) / sizeof(s_aHammerstormBuild[0]) };
+    return { nullptr, 0 };
+}
 
 struct SItemPlan
 {
@@ -198,10 +224,13 @@ void ShopMove(IHeroEntity *pHero, const CVec2f &v2Destination)
 
 uint CGameServer::GetLocalHeroBotNextItemCost(IHeroEntity *pHero, const SLocalHeroBot &bot)
 {
+    if (!bot.bShopInitialized)
+        return INVALID_INDEX;
+    const SShopBuild build(ShopBuildFor(pHero));
     uint uiGoal(bot.uiShopGoal);
-    while (uiGoal < NUM_SHOP_GOALS && OwnsGoal(pHero, s_aPyromancerBuild[uiGoal])) ++uiGoal;
-    if (!bot.bShopInitialized || uiGoal >= NUM_SHOP_GOALS) return INVALID_INDEX;
-    const SShopGoal &goal(s_aPyromancerBuild[uiGoal]);
+    while (uiGoal < build.uiCount && OwnsGoal(pHero, build.pGoals[uiGoal])) ++uiGoal;
+    if (uiGoal >= build.uiCount) return INVALID_INDEX;
+    const SShopGoal &goal(build.pGoals[uiGoal]);
     set<uint> setUsed;
     uint uiCost(0);
     for (uint ui(0); ui < goal.uiCount; ++ui)
@@ -215,9 +244,8 @@ uint CGameServer::GetLocalHeroBotNextItemCost(IHeroEntity *pHero, const SLocalHe
 
 bool CGameServer::ShopLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, SLocalHeroBot &bot)
 {
-    // Only the hero whose Lua build was reviewed is supported. Human heroes
-    // enabled through LocalBotControl must not receive Pyromancer's equipment.
-    if (pHero->GetTypeName() != _T("Hero_Pyromancer"))
+    const SShopBuild build(ShopBuildFor(pHero));
+    if (build.uiCount == 0)
     {
         bot.sShopStatus = _T("unsupported_hero");
         return false;
@@ -230,7 +258,7 @@ bool CGameServer::ShopLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, SLocalH
         ++bot.uiPurchases;
         bot.uiGoldSpent += uiGold - pPlayer->GetGold();
         Console << _T("LocalBotShop: client=") << pPlayer->GetClientNumber() << _T(" stage=")
-            << s_aPyromancerBuild[bot.uiShopGoal].sStage << _T(" bought=") << EntityRegistry.LookupName(unType)
+            << build.pGoals[bot.uiShopGoal].sStage << _T(" bought=") << EntityRegistry.LookupName(unType)
             << _T(" cost=") << uiGold - pPlayer->GetGold() << _T(" gold=") << pPlayer->GetGold() << newl;
         return true;
     };
@@ -306,23 +334,23 @@ bool CGameServer::ShopLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, SLocalH
     if (!bot.bShopInitialized)
     {
         // Lua DetermineBuyState resumes after the latest already-owned goal.
-        for (uint ui(0); ui < NUM_SHOP_GOALS; ++ui)
-            if (OwnsGoal(pHero, s_aPyromancerBuild[ui]))
+        for (uint ui(0); ui < build.uiCount; ++ui)
+            if (OwnsGoal(pHero, build.pGoals[ui]))
                 bot.uiShopGoal = ui + 1;
         bot.bShopInitialized = true;
     }
-    while (bot.uiShopGoal < NUM_SHOP_GOALS && OwnsGoal(pHero, s_aPyromancerBuild[bot.uiShopGoal]))
+    while (bot.uiShopGoal < build.uiCount && OwnsGoal(pHero, build.pGoals[bot.uiShopGoal]))
     {
         Console << _T("LocalBotShop: client=") << pPlayer->GetClientNumber() << _T(" completed=")
-            << s_aPyromancerBuild[bot.uiShopGoal].sItem << newl;
+            << build.pGoals[bot.uiShopGoal].sItem << newl;
         ++bot.uiShopGoal;
     }
-    bot.sShopNext = bot.uiShopGoal < NUM_SHOP_GOALS ? s_aPyromancerBuild[bot.uiShopGoal].sItem : _T("complete");
-    bot.sShopStatus = bot.uiShopGoal < NUM_SHOP_GOALS ? _T("no_gold") : _T("complete");
+    bot.sShopNext = bot.uiShopGoal < build.uiCount ? build.pGoals[bot.uiShopGoal].sItem : _T("complete");
+    bot.sShopStatus = bot.uiShopGoal < build.uiCount ? _T("no_gold") : _T("complete");
 
-    if (bot.uiShopGoal < NUM_SHOP_GOALS)
+    if (bot.uiShopGoal < build.uiCount)
     {
-        const SShopGoal &goal(s_aPyromancerBuild[bot.uiShopGoal]);
+        const SShopGoal &goal(build.pGoals[bot.uiShopGoal]);
         set<uint> setUsed;
         vector<SItemPlan> vPlans;
         uint uiCost(0);

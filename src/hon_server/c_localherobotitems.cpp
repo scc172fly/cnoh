@@ -130,7 +130,8 @@ bool CGameServer::OrderLocalHeroBotItem(IHeroEntity *pHero, IEntityItem *pItem, 
 bool CGameServer::UseLocalHeroBotItems(IHeroEntity *pHero, IUnitEntity *pTarget, bool bTowerDanger,
     const CVec2f &v2Home, SLocalHeroBot &bot)
 {
-    if (pHero->GetTypeName() != _T("Hero_Pyromancer") || pHero->IsStunned() ||
+    const tstring &sHero(pHero->GetTypeName());
+    if ((sHero != _T("Hero_Pyromancer") && sHero != _T("Hero_Hammerstorm")) || pHero->IsStunned() ||
         pHero->GetBrain().IsCurrentBehaviorChanneling() || GetGameTime() < bot.uiActionLockUntil ||
         bot.uiPendingItemUID != INVALID_INDEX)
         return false;
@@ -155,6 +156,9 @@ bool CGameServer::UseLocalHeroBotItems(IHeroEntity *pHero, IUnitEntity *pTarget,
             (int(pRestore->GetCharges()) == pRestore->GetMaxCharges() && fMissingHealth >= fAmount && fMissingMana >= fAmount))
             return Order(pRestore, pHero, v2Position, _T("restore"));
     }
+
+    if (sHero != _T("Hero_Pyromancer"))
+        return false;
 
     const UnitList &lUnits(GetUnitList());
     IUnitEntity *pEnemy(ValidHero(pHero, pTarget) ? pTarget : nullptr);

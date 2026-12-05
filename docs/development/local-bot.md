@@ -1,13 +1,12 @@
 # Local practice bot
 
-The local/practice server can fill an empty opposing team with a Pyromancer bot.
-It follows Caldavar's middle lane, attacks creeps, heroes and objectives, retreats to
-the fountain to recover, and returns after respawning. It upgrades skills and
-uses Pyromancer's spells against heroes. Pyromancer also buys and assembles its
-starting, lane, mid-game and late-game items. Coordinated team play is not
-implemented yet. This is a native controller, not a Lua BOT host.
+The local/practice server fills an empty opposing team with Pyromancer by
+default and can use Hammerstorm instead. Both bots follow Caldavar's middle
+lane, attack creeps, heroes and objectives, recover at the fountain, and
+return after respawning. They use the native C++ controller with individual
+spell and equipment priorities.
 
-The shopping policy follows `pyromancer_main.lua` and `behaviorLib.lua` from
+Pyromancer's shopping policy follows `pyromancer_main.lua` and `behaviorLib.lua` from
 [honteam's bot scripts](https://github.com/honteam/Heroes-of-Newerth-Bots/tree/566be1a8bcf9458c68ccae7e07380392ba948ed5/bots).
 It reuses owned components, chooses the cheapest remaining recipe variant, waits
 until the next goal is affordable, and uses normal shop transactions and recipe
@@ -18,7 +17,9 @@ Shopping progress
 survives death; the most useful six assembled items are carried, with boots and
 Portal Key prioritized. Obsolete cheap items can be sold if all storage is full;
 reserved components and expensive gear are protected. Purchases obey normal gold,
-stock and inventory restrictions. Other heroes have no automatic shopping build.
+stock and inventory restrictions. Hammerstorm buys a buckler, Steam Boots,
+Helm of the Black Legion, Abyssal Skull and Shieldbreaker using the same shop
+and recovery logic.
 The older asset set also needs Mana Battery and Power Supply registered in its
 existing accessories and recipes shops; their original definitions/prices are used.
 
@@ -68,8 +69,7 @@ approaches stop outside range without healthy allied creep cover. Attacking a
 hero from tower range remains unsafe even with cover, and actual tower focus
 overrides cover. Hero pursuits stop after 1000 units or eight seconds spent
 outside attack range, with a six-second target cooldown. Defensive control and
-blink remain available while escaping. The threat module is independent of
-Pyromancer; other heroes still need their own skill/item policy and validation.
+blink remain available while escaping. Both heroes share these threat checks.
 Ranged siege approaches account for both units' footprints, matching the attack
 behavior's reach while retaining a margin for movement.
 
@@ -80,10 +80,14 @@ visibility, tower aggro and safe approach checks still apply.
 Pyromancer also aims its flame wave along groups of at least three visible
 enemy creeps. It keeps mana in reserve for its stun and skips the wave when
 an enemy hero is nearby or the casting position is inside enemy defenses.
+Hammerstorm learns his hammer first and uses it on nearby enemy heroes. He
+activates his ultimate in close hero fights and while sieging a healthy
+structure when he has enough mana left for the hammer.
 
 After building, launch `NoH` with `-autoexec "Exec /scripts/local-bot-match.cfg"`
 for a one-player Hammerstorm versus Pyromancer match. On this Windows workspace,
 `Start-Bot-Match.cmd` in this repository uses the prepared build.
+Pass `-BotHero Hero_Hammerstorm` to play Pyromancer against Hammerstorm.
 
 In-game controls: right-click moves/attacks and left-click selects. F10 toggles
 the menu and Escape closes it. F1 selects your hero. The camera follows your own
@@ -99,7 +103,10 @@ Developer console commands:
 
 - `LocalBotStatus`: print bot state, combat/lifecycle/item-use counters, gold, next
   shopping goal, purchase totals, and backpack/stash items with shared cooldowns.
-- `AddLocalBot 2 Hero_Pyromancer`: add a bot to a free slot in a local game.
+- `AddLocalBot 2 Hero_Pyromancer`: add a bot to a free slot in a local game. Pass
+  `Hero_Hammerstorm` to add Hammerstorm.
+- `Set sv_localHeroBotHero Hero_Hammerstorm`: pick the automatically spawned bot
+  for the next local match.
 - `LocalBotControl 0 true` / `LocalBotControl 0 false`: enable/disable practice
   autopilot for the local player, useful for scripted combat verification.
 - `Set sv_localHeroBot false`: disable automatic opponent creation for new games.
@@ -133,12 +140,15 @@ After building, run the match validator from the repository root.
 ```powershell
 python -X utf8 scripts/validation/validate-bot-match.py
 python -X utf8 scripts/validation/validate-bot-match.py --opponent auto --label bot-match-active
+python -X utf8 scripts/validation/validate-bot-match.py --bot-hero hammerstorm --opponent auto --label bot-match-hammerstorm
 ```
 
 The default run keeps Hammerstorm in the fountain and requires Pyromancer to
 damage the enemy base and win through the normal match result. The auto run
-enables the practice controller for Hammerstorm and accepts either team as the
-winner. Both run in the private validation profile on port 11985. The report
-includes phase changes, hero activity, objective damage and the engine's winner.
+enables the practice controller for the player side and accepts either team as
+the winner. The Hammerstorm run checks his equipment purchases and native
+ability activations. All runs use a private validation profile on port 11985.
+The report includes phase changes, hero activity, objective damage and the
+engine's winner.
 Game and console logs are saved under `.local/logs/`. A full run can take
 several minutes even with the test time scale.

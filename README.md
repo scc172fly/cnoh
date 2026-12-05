@@ -19,6 +19,9 @@ The first run needs internet access. The script downloads CMake, Ninja, vcpkg, a
 | `Start-Bot-Match.cmd` | Start a local 1v1 match using the last build |
 | `Start-cNoH.cmd` | Open the main menu using the last build |
 
+To play Pyromancer against the Hammerstorm bot, run
+`.\Start-Bot-Match.cmd -BotHero Hero_Hammerstorm` from the checkout after building.
+
 Use `git switch dev` for development and `git switch main` for the main branch in the same checkout. Both branches reuse its `.local` directory.
 
 If a step fails, the one-click window stays open with the error. Preparation and launcher messages are in `.local/logs/build-and-run.log`. CMake and compiler output are in `.local/logs/configure.log` and `.local/logs/build.log`.
@@ -41,7 +44,7 @@ The engine's internal NoH target and game identifiers remain unchanged. The curr
 
 ## Current features
 
-- **Local hero opponent:** Pyromancer follows the middle lane, attacks creeps, heroes and towers, upgrades skills, uses spells, and resumes after death.
+- **Local hero opponent:** Pyromancer and Hammerstorm follow the middle lane, farm, use their own spells, push towers, barracks and the exposed base, and resume after respawning.
 - **Equipment:** a four-stage build reuses components, assembles recipes, visits the secret shop, and organizes the six carried items. Shopping progress survives death.
 - **Active items:** Portal Key can initiate or escape; Morph and Silence chain control; Mana Battery and Power Supply restore resources.
 - **Consumables and recovery:** Runes of the Blight, health potions and mana potions use normal cast orders and charges. Early fountain visits replenish potions after equipment purchases. Low resources or sufficient equipment gold can trigger a fountain trip.
@@ -51,7 +54,9 @@ The engine's internal NoH target and game identifiers remain unchanged. The curr
 
 The bot controller runs in native C++, with policies adapted from [honteam's Lua bot scripts](https://github.com/honteam/Heroes-of-Newerth-Bots/tree/566be1a8bcf9458c68ccae7e07380392ba948ed5/bots). Detailed behavior and developer fixture commands are documented in [local bot notes](docs/development/local-bot.md).
 
-Pyromancer currently has the supported skill and shopping policy. Other heroes need their own configuration and runtime validation. The shared threat module can be reused. Coordinated 5v5 play is still future work. The controller runs in local/practice games and is inactive during replay playback.
+Pyromancer and Hammerstorm each have a skill and shopping policy. Coordinated
+5v5 play is still future work. The controller runs in local/practice games and
+is inactive during replay playback.
 
 ## Controls
 

@@ -1,5 +1,5 @@
 // Native versions of honteam Lua itemBehaviors.lua consumables and
-// behaviorLib.lua HealAtWell (Pyromancer also values accumulated shopping gold).
+// behaviorLib.lua HealAtWell and accumulated shopping gold.
 #include "game_server_common.h"
 #include "c_gameserver.h"
 #include "../hon_shared/c_player.h"
@@ -62,7 +62,8 @@ void RecoverOrder(IHeroEntity *pHero, const CVec2f &v2Home, bool bDanger, uint u
 bool CGameServer::SustainLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, const CVec2f &v2Home, SLocalHeroBot &bot)
 {
     const uint uiNow(GetGameTime());
-    const bool bPyromancer(pHero->GetTypeName() == _T("Hero_Pyromancer"));
+    const tstring &sHero(pHero->GetTypeName());
+    const bool bUsesSupplies(sHero == _T("Hero_Pyromancer") || sHero == _T("Hero_Hammerstorm"));
     const bool bAtHome(pHero->GetStashAccess() && DistanceSq(pHero->GetPosition().xy(), v2Home) < SQR(900.0f));
     const bool bHealthRegen(HasRegen(pHero, _T("State_HealthPotion")) || HasRegen(pHero, _T("State_RunesOfTheBlight")));
     const bool bManaRegen(HasRegen(pHero, _T("State_ManaPotion")));
@@ -77,7 +78,7 @@ bool CGameServer::SustainLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, cons
     bot.fLastSupplyMaxHealth = pHero->GetMaxHealth();
     const bool bRecentDamage(bot.uiLastSupplyDamage != INVALID_TIME && uiNow - bot.uiLastSupplyDamage < 2500);
 
-    if (bPyromancer && !bAtHome && !bot.bThreatRetreating && !pHero->IsStunned() && !pHero->IsPerplexed() &&
+    if (bUsesSupplies && !bAtHome && !bot.bThreatRetreating && !pHero->IsStunned() && !pHero->IsPerplexed() &&
         !pHero->GetBrain().IsCurrentBehaviorChanneling() && bot.uiPendingItemUID == INVALID_INDEX)
     {
         const float fMissingHealth(pHero->GetMaxHealth() - pHero->GetHealth());
@@ -152,7 +153,7 @@ bool CGameServer::SustainLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, cons
     if (uiNow >= bot.uiNextSustainDecision)
     {
         bot.uiNextSustainDecision = uiNow + 1000;
-        bot.uiNextItemCost = bPyromancer ? GetLocalHeroBotNextItemCost(pHero, bot) : INVALID_INDEX;
+        bot.uiNextItemCost = GetLocalHeroBotNextItemCost(pHero, bot);
         const bool bHealthSupply(bHealthRegen || Supply(pHero, _T("Item_HealthPotion")) != nullptr ||
             Supply(pHero, _T("Item_RunesOfTheBlight")) != nullptr);
         const bool bManaSupply(bManaRegen || Supply(pHero, _T("Item_ManaPotion")) != nullptr);
@@ -191,7 +192,7 @@ bool CGameServer::SustainLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, cons
 
 bool CGameServer::RefillLocalHeroBotSupplies(CPlayer *pPlayer, IHeroEntity *pHero, SLocalHeroBot &bot)
 {
-    if (pHero->GetTypeName() != _T("Hero_Pyromancer") || !pHero->GetStashAccess() ||
+    if (!pHero->GetStashAccess() ||
         pHero->GetLevel() > 8 || bot.uiShopGoal >= 12 || GetGameTime() < bot.uiNextSupplyBuy) return false;
     const TCHAR *asSupplies[] = { _T("Item_HealthPotion"), _T("Item_ManaPotion") };
     for (uint ui(0); ui < 2; ++ui)

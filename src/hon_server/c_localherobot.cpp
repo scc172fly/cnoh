@@ -4,6 +4,7 @@
 #include "c_gameserver.h"
 #include "../hon_shared/c_player.h"
 #include "../hon_shared/c_gameinfo.h"
+#include "../hon_shared/c_herodefinition.h"
 #include "../hon_shared/c_replaymanager.h"
 #include "../hon_shared/i_heroentity.h"
 #include "../hon_shared/i_buildingentity.h"
@@ -15,12 +16,18 @@
 #include "../k2/c_clientconnection.h"
 
 CVAR_BOOLF(sv_localHeroBot, true, CVAR_SAVECONFIG);
+CVAR_STRING(sv_localHeroBotHero, "Hero_Pyromancer");
 
 namespace
 {
 enum ELocalBotMode { BOT_WAIT, BOT_ADVANCE, BOT_FIGHT, BOT_RETREAT, BOT_HEAL, BOT_DEAD, BOT_EVADE, BOT_SHOP, BOT_SUPPLY, BOT_THREAT };
 const TCHAR *s_asBotModes[] = { _T("waiting"), _T("advance"), _T("fight"),
     _T("retreat"), _T("heal"), _T("dead"), _T("evade_tower"), _T("shop"), _T("recover_supply"), _T("evade_threat") };
+
+bool UseHammerstormOpponent()
+{
+    return CompareNoCase(sv_localHeroBotHero, _T("Hero_Hammerstorm")) == 0;
+}
 
 bool AimPyromancerWave(IHeroEntity *pHero, IEntityAbility *pWave, const UnitList &lUnits, CVec2f &v2Aim)
 {
@@ -64,6 +71,32 @@ bool AimPyromancerWave(IHeroEntity *pHero, IEntityAbility *pWave, const UnitList
     }
     return bFound;
 }
+
+int ChooseHammerstormSpell(IHeroEntity *pHero, IUnitEntity *pTarget, bool bClearOfEnemyHeroes)
+{
+    IEntityAbility *pHammer(pHero->GetAbility(0));
+    const float fDistanceSq(DistanceSq(pHero->GetPosition().xy(), pTarget->GetPosition().xy()));
+    const bool bHeroFight(pTarget->IsHero() && !pTarget->IsIllusion());
+    if (bHeroFight && pHammer != nullptr && pHammer->GetLevel() > 0 &&
+        pHammer->CanActivate() && pHammer->IsValidTarget(pTarget) &&
+        !pTarget->IsStunned() && fDistanceSq <= SQR(pHammer->GetRange()))
+        return 0;
+
+    IEntityAbility *pUltimate(pHero->GetAbility(3));
+    if (pUltimate == nullptr || pUltimate->GetLevel() == 0 || !pUltimate->CanActivate())
+        return -1;
+    const float fMeleeReach(pHero->GetAttackRange() +
+        (pHero->GetBounds().GetDim(X) + pTarget->GetBounds().GetDim(X)) * DIAG);
+    if (bHeroFight && fDistanceSq <= SQR(fMeleeReach + 100.0f))
+        return 3;
+    const float fReserve(pHammer != nullptr && pHammer->GetLevel() > 0 ?
+        pHammer->GetCurrentManaCost() : 0.0f);
+    if (pTarget->IsBuilding() && pTarget->GetHealthPercent() > 0.25f && bClearOfEnemyHeroes &&
+        fDistanceSq <= SQR(fMeleeReach) &&
+        pHero->GetMana() >= pUltimate->GetCurrentManaCost() + fReserve)
+        return 3;
+    return -1;
+}
 }
 
 bool CGameServer::IsLocalHeroBotGame() const
@@ -91,7 +124,7 @@ bool CGameServer::AddLocalHeroBot(uint uiTeam, const tstring &sHero)
         return false;
 
     ushort unHero(EntityRegistry.LookupID(sHero));
-    if (unHero == INVALID_ENT_TYPE)
+    if (EntityRegistry.GetDefinition<CHeroDefinition>(unHero) == nullptr)
     {
         Console.Warn << _T("LocalBot: unknown hero ") << sHero << newl;
         return false;
@@ -101,7 +134,10 @@ bool CGameServer::AddLocalHeroBot(uint uiTeam, const tstring &sHero)
     CPlayer *pPlayer(pEntity != nullptr ? pEntity->GetAsPlayer() : nullptr);
     if (pPlayer == nullptr)
         return false;
-    pPlayer->FakeInitialize(m_pHostServer, iClientNum, _T("Bot_Pyromancer"));
+    const tstring sHeroName(EntityRegistry.LookupName(unHero));
+    const tstring sBotName(_T("Bot_") +
+        (sHeroName.compare(0, 5, _T("Hero_")) == 0 ? sHeroName.substr(5) : sHeroName));
+    pPlayer->FakeInitialize(m_pHostServer, iClientNum, sBotName);
     m_mapClients[iClientNum] = pPlayer;
     ChangeTeam(iClientNum, uiTeam);
     if (pPlayer->GetTeam() != uiTeam)
@@ -144,7 +180,7 @@ void CGameServer::UpdateLocalHeroBots()
             uint uiEnemyTeam(pHuman->GetTeam() == TEAM_1 ? TEAM_2 : TEAM_1);
             CTeamInfo *pEnemy(GetTeam(uiEnemyTeam));
             if (pEnemy != nullptr && pEnemy->GetNumClients() == 0)
-                AddLocalHeroBot(uiEnemyTeam);
+                AddLocalHeroBot(uiEnemyTeam, UseHammerstormOpponent() ? _T("Hero_Hammerstorm") : _T("Hero_Pyromancer"));
             break;
         }
     }
@@ -236,7 +272,9 @@ void CGameServer::ThinkLocalHeroBots()
 
         // Prefer ultimate, stun, wave, passive, then attributes. The engine checks
         // required hero levels and remaining points; no free skill levels.
-        const int aiSkills[] = { 3, 1, 0, 2, 4 };
+        const tstring &sHero(pHero->GetTypeName());
+        const bool bHammerstorm(sHero == _T("Hero_Hammerstorm"));
+        const int aiSkills[] = { 3, bHammerstorm ? 0 : 1, bHammerstorm ? 1 : 0, 2, 4 };
         for (uint uiPoint(0); uiPoint < 25 && pHero->GetAvailablePoints() > 0; ++uiPoint)
         {
             bool bLearned(false);
@@ -369,18 +407,24 @@ void CGameServer::ThinkLocalHeroBots()
             }
         }
 
-        // Pyromancer's first two spells target a position; the ultimate targets
-        // an entity. All actual mana/cooldown/target checks stay in CBAbility.
         bool bCasting(UseLocalHeroBotItems(pHero, pTarget, bTowerDanger, v2Home, bot));
-        if (!bCasting && pTarget != nullptr && pHero->GetTypeName() == _T("Hero_Pyromancer") &&
+        const bool bPyromancer(sHero == _T("Hero_Pyromancer"));
+        if (!bCasting && pTarget != nullptr && (bPyromancer || bHammerstorm) &&
             !pHero->GetBrain().IsCurrentBehaviorChanneling() &&
             (bot.uiLastOrder == INVALID_TIME || GetGameTime() - bot.uiLastOrder >= 1250))
         {
             int iSlot(-1);
             CVec2f v2Aim(pTarget->GetPosition().xy());
             uint uiTarget(INVALID_INDEX);
-            if (pTarget->IsHero())
+            if (bHammerstorm)
             {
+                iSlot = ChooseHammerstormSpell(pHero, pTarget, bot.uiThreatEnemies == 0);
+                if (iSlot == 0) uiTarget = pTarget->GetIndex();
+                if (iSlot == 3) v2Aim = v2Position;
+            }
+            else if (pTarget->IsHero())
+            {
+                // Pyromancer's stun and wave target a position. Its ultimate needs an entity.
                 const int aiCastSlots[] = { 1, 0, 3 };
                 for (uint ui(0); ui < 3; ++ui)
                 {
@@ -461,6 +505,7 @@ void CGameServer::PrintLocalHeroBots()
         const SLocalHeroBot &bot(it->second);
         Console << _T("LocalBot: client=") << it->first << _T(" mode=") << s_asBotModes[bot.uiMode]
             << _T(" team=") << (pPlayer != nullptr ? pPlayer->GetTeam() : TEAM_INVALID)
+            << _T(" hero=") << (pHero != nullptr ? pHero->GetTypeName() : _T("none"))
             << _T(" hero_index=") << (pHero != nullptr ? pHero->GetIndex() : INVALID_INDEX)
             << _T(" pos=") << (pHero != nullptr ? pHero->GetPosition() : V3_ZERO)
             << _T(" health=") << (pHero != nullptr ? pHero->GetHealth() : 0.0f)
@@ -570,7 +615,11 @@ void CGameServer::PrepareLocalBotMatch(const tstring &sHero)
         if (GetGamePhase() == GAME_PHASE_HERO_SELECT)
         {
             if (!pPlayer->HasSelectedHero())
-                SelectHero(it->first, EntityRegistry.LookupID(sHero), false, false);
+            {
+                const tstring sPlayerHero(sHero.empty() ?
+                    (UseHammerstormOpponent() ? _T("Hero_Pyromancer") : _T("Hero_Hammerstorm")) : sHero);
+                SelectHero(it->first, EntityRegistry.LookupID(sPlayerHero), false, false);
+            }
             if (pPlayer->HasSelectedHero())
                 pPlayer->SetFlags(PLAYER_FLAG_READY);
         }

@@ -19,6 +19,8 @@ cNoH 是在 NoH 基础上继续维护的开发工程，包含本地英雄机器�
 | `Start-Bot-Match.cmd` | 使用上次编译结果启动本地 1v1 |
 | `Start-cNoH.cmd` | 使用上次编译结果打开主菜单 |
 
+编译后，在项目目录运行 `.\Start-Bot-Match.cmd -BotHero Hero_Hammerstorm`，即可操控火女对战锤子机器人。
+
 在同一个工程目录里用 `git switch dev` 切到开发分支，用 `git switch main` 切回主分支。两个分支共用该目录内的 `.local`。
 
 失败时，一键构建窗口会保留错误信息。依赖准备和启动过程记录在 `.local/logs/build-and-run.log`，CMake 配置和编译输出分别在 `.local/logs/configure.log` 和 `.local/logs/build.log`。
@@ -41,7 +43,7 @@ powershell.exe -NoProfile -File .\scripts\windows\build.ps1 -ToolRoot C:\cnoh-to
 
 ## 当前功能
 
-- **本地英雄对手**：火女沿中路前进，攻击小兵、英雄和防御塔，自动加点、施法，并在死亡复活后重新出门。
+- **本地英雄对手**：火女和锤子沿中路发育，各自加点和施法，能够推进防御塔、兵营和解除保护的基地，复活后继续对线。
 - **自动出装**：按四个阶段购买装备，复用已有组件、合成配方、前往秘密商店，并整理随身六格装备。死亡后保留购买进度。
 - **主动装备**：跳刀用于切入或逃生，羊刀和沉默装备衔接控制，魔棒和大魔棒恢复资源。
 - **补给与恢复**：吃树、血药和蓝药使用正常施法与消耗流程。前期回泉水时，在购买装备后补充药水；残血、缺蓝或攒够装备资金时可主动回泉水。
@@ -51,7 +53,7 @@ powershell.exe -NoProfile -File .\scripts\windows\build.ps1 -ToolRoot C:\cnoh-to
 
 机器人控制器使用原生 C++ 实现，决策参考 [honteam 的 Lua 机器人脚本](https://github.com/honteam/Heroes-of-Newerth-Bots/tree/566be1a8bcf9458c68ccae7e07380392ba948ed5/bots)。详细行为和开发测试命令见[本地机器人说明](docs/development/local-bot.md)。
 
-目前火女具有已支持的技能和出装策略。其他英雄仍需配置自身策略并进行实机验证，通用危险判断模块可以复用。多人协作的 5v5 行为属于后续开发范围。控制器用于本地/练习局，回放时不运行。
+火女和锤子各有自己的技能与出装策略。多人协作的 5v5 行为属于后续开发范围。控制器用于本地练习局，回放时不运行。
 
 ## 操作方式
 

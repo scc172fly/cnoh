@@ -1059,7 +1059,7 @@ SERVER_CMD(LocalBotDangerTest)
 
 SERVER_CMD(LocalBotPlay)
 {
-    GameServer.PrepareLocalBotMatch(vArgList.empty() ? _T("Hero_Hammerstorm") : vArgList[0]);
+    GameServer.PrepareLocalBotMatch(vArgList.empty() ? TSNULL : vArgList[0]);
     return true;
 }
 

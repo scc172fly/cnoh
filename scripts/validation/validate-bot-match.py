@@ -26,6 +26,8 @@ OBJECTIVE_EVENT = re.compile(
     r'^(?:DAMAGE|KILL)\b.*\btarget:"Building_[^"]*(?:Tower|Barracks|Base)"'
 )
 BOT_BASE_DAMAGE = re.compile(r'^DAMAGE\b.*\bplayer:30\b.*\btarget:"Building_LegionBase"')
+ABILITY_USE = re.compile(r'^ABILITY_ACTIVATE\b.*\bplayer:(\d+)\b.*\bname:"([^"]+)"')
+HEROES = {"pyromancer": "Pyromancer", "hammerstorm": "Hammerstorm"}
 ACTIVE = 6
 ENDED = 7
 SYNCHRONIZE = 0x00100000
@@ -80,13 +82,17 @@ def match_log(token):
 def run(args):
     token = "Match_" + uuid.uuid4().hex[:10]
     start_marker = re.compile(rf"(?m)^{token}\r*$")
+    bot_hero = HEROES[args.bot_hero]
+    player_hero = "Pyromancer" if args.bot_hero == "hammerstorm" else "Hammerstorm"
     report = {
         "opponent": args.opponent, "scale": args.scale, "samples": [],
+        "bot_hero": bot_hero, "player_hero": player_hero,
         "server_sha256": sha256((SCRIPTS / "server.dll").read_bytes()).hexdigest(),
     }
     OUT.mkdir(parents=True, exist_ok=True)
     (SCRIPTS / f"{PROFILE}.cfg").write_text(f'''Sleep 4000
 Set sv_localHeroBot true
+Set sv_localHeroBotHero Hero_{bot_hero}
 Set sv_autosaveGameLog true
 StartGame practice "{token}" "map:caldavar mode:normal teamsize:1 spectators:0 referees:0 cheats:false"
 Set sv_localHeroBotTests true
@@ -96,7 +102,7 @@ Echo {token}
 Set sv_preMatchTime 5000
 Set sv_heroSelectTime 10000
 @poll
-LocalBotPlay Hero_Hammerstorm
+LocalBotPlay
 LocalBotStatus
 FlushLogs
 Exec /scripts/cnoh-bot-match-request.cfg
@@ -154,6 +160,9 @@ Goto poll
                             return report
                 if sample["phase"] == ACTIVE and bot and int(bot["hero_index"]) != 4294967295:
                     if first_match_time is None:
+                        if bot.get("hero") != f"Hero_{bot_hero}":
+                            report["error"] = f"Expected Hero_{bot_hero}, got {bot.get('hero')}"
+                            return report
                         first_match_time = sample["time"]
                         deadline = time.monotonic() + 180 + args.minutes * 60
                         commands = [
@@ -184,9 +193,22 @@ Goto poll
     finally:
         report["wall_seconds"] = round(time.monotonic() - started)
         native = match_log(token)
-        report["objectives"] = [line for line in native.splitlines() if OBJECTIVE_EVENT.match(line)]
+        events = native.splitlines()
+        report["objectives"] = [line for line in events if OBJECTIVE_EVENT.match(line)]
+        report["abilities"] = {}
+        for line in events:
+            ability = ABILITY_USE.match(line)
+            if ability:
+                player, name = ability.groups()
+                counts = report["abilities"].setdefault(player, {})
+                counts[name] = counts.get(name, 0) + 1
         report["checks"] = {
             "match_finished": report.get("winner") in (1, 2),
+            "player_uses_expected_hero": f'PLAYER_SELECT player:0 hero:"Hero_{player_hero}"' in events,
+            "bot_uses_expected_hero": any(
+                line.startswith("ABILITY_UPGRADE ") and ' player:30 ' in line and
+                f' name:"Ability_{bot_hero}' in line for line in events
+            ),
             "bot_dealt_building_damage": any(
                 float(sample["players"].get("30", {}).get("building_damage", 0)) > 0
                 for sample in report["samples"]
@@ -205,6 +227,23 @@ Goto poll
                 float(player["hero_damage"]) > 0
                 for sample in report["samples"] for player in sample["players"].values()
             )
+        if args.bot_hero == "hammerstorm":
+            report["checks"]["hammerstorm_equips_own_build"] = all(
+                any(line.startswith(event) and " player:30 " in line and f' item:"{item}"' in line
+                    for line in events)
+                for event, item in (("ITEM_PURCHASE ", "Item_IronBuckler"), ("ITEM_ASSEMBLE ", "Item_Steamboots"))
+            )
+            report["checks"]["hammerstorm_casts_ultimate_on_self"] = any(
+                ' player:30 ' in line and ' name:"Ability_Hammerstorm4" ' in line and
+                line.endswith(' target:"Hero_Hammerstorm" owner:30')
+                for line in events if line.startswith("ABILITY_ACTIVATE ")
+            )
+            if args.opponent == "auto":
+                report["checks"]["hammerstorm_casts_stun_on_opponent"] = any(
+                    ' player:30 ' in line and ' name:"Ability_Hammerstorm1" ' in line and
+                    line.endswith(f' target:"Hero_{player_hero}" owner:0')
+                    for line in events if line.startswith("ABILITY_ACTIVATE ")
+                )
         report["passed"] = all(report["checks"].values())
         stem = OUT / args.label
         try:
@@ -224,6 +263,7 @@ Goto poll
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--opponent", choices=("idle", "auto"), default="idle")
+    parser.add_argument("--bot-hero", choices=tuple(HEROES), default="pyromancer")
     parser.add_argument("--scale", type=int, choices=range(1, 5), default=3)
     parser.add_argument("--minutes", type=int, default=55)
     parser.add_argument("--label", default="bot-match-runtime-validation")
