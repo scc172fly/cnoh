@@ -82,9 +82,14 @@ The mid-lane spawners identify the opposing melee and ranged barracks. The bot
 can attack them once their protections fall. The exposed enemy base has the
 highest target priority within the bot's search range. Ordinary attackability,
 visibility, tower aggro and safe approach checks still apply.
-Pyromancer also aims its flame wave along groups of at least three visible
-enemy creeps. It keeps mana in reserve for its stun and skips the wave when
-an enemy hero is nearby or the casting position is inside enemy defenses.
+Pyromancer aims its flame wave along groups of at least three visible enemy
+creeps. It skips wave clear when an enemy hero is nearby or the casting
+position is inside enemy defenses. Waves and offensive ultimates leave mana
+for a stun and a recovery buffer. Against close melee pressure, Pyromancer
+backs away earlier and can spend the reserved stun to stop a pursuer. Portal
+Key stays available for escape against healthy melee heroes. If Pyromancer
+blinks to finish a wounded melee target, it lands at a distance where it can
+follow up with control.
 Hammerstorm learns his hammer first and uses it on nearby enemy heroes. He
 activates his ultimate in close hero fights and while sieging a healthy
 structure when he has enough mana left for the hammer.

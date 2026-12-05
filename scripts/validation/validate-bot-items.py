@@ -129,7 +129,9 @@ try:
     c = case('blink_engage', duration=.4, expect='blink_engage'); e = event(c, 'blink_engage')
     check('blink_real_displacement_and_range', 200 <= float(e['moved']) <= 1201 and int(e['cooldown']) > 12000)
     check('blink_reserves_mana_for_followup', 65 < float(e['mana_before'])-float(e['mana']) <= 76)
-    check('blink_leaves_target_offset', 170 < dist(e['pos'], c['fixture']['target_pos']) < 360)
+    check('blink_keeps_distance_from_melee', 460 < dist(e['pos'], c['fixture']['target_pos']) < 560)
+    c = case('blink_healthy_melee', duration=.7)
+    check('keep_blink_for_escape_against_healthy_melee', not c['orders'] and not c['events'])
     c = case('blink_escape', duration=.4, expect='blink_escape'); e = event(c, 'blink_escape')
     home = '14128.0430 13206.9512'
     check('escape_blink_toward_own_fountain', dist(e['pos'], home) < dist(e['origin'], home)-200)

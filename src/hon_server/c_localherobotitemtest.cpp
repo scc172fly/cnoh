@@ -34,7 +34,7 @@ bool CGameServer::SetupLocalHeroBotItemTest(int iClientNumber, const tstring &sS
         (!bResetOnly && pHero->GetTypeName() != _T("Hero_Pyromancer")) ||
         m_mapLocalHeroBots.find(iClientNumber) == m_mapLocalHeroBots.end())
         return false;
-    const tstring sCases(_T(" blink_engage blink_escape hex silence chain retreat_hex no_mana cooldown stash recipe stunned_self perplexed_self stunned_target magic_immune invisible ally illusion out_of_range close damage_lock battery battery_empty battery_full mana_battery channel unsafe_tower "));
+    const tstring sCases(_T(" blink_engage blink_healthy_melee blink_escape hex silence chain retreat_hex no_mana cooldown stash recipe stunned_self perplexed_self stunned_target magic_immune invisible ally illusion out_of_range close damage_lock battery battery_empty battery_full mana_battery channel unsafe_tower "));
     if (!bResetOnly && sCases.find(SPACE + sScenario + SPACE) == tstring::npos)
         return false;
 
@@ -97,7 +97,8 @@ bool CGameServer::SetupLocalHeroBotItemTest(int iClientNumber, const tstring &sS
         return true;
 
     CVec2f v2Origin(8200.0f, 8200.0f);
-    float fDistance(sScenario == _T("blink_engage") ? 1100.0f :
+    const bool bBlinkDuel(sScenario == _T("blink_engage") || sScenario == _T("blink_healthy_melee"));
+    float fDistance(bBlinkDuel ? 1100.0f :
         sScenario == _T("out_of_range") ? 3000.0f : sScenario == _T("close") ? 150.0f : 550.0f);
     const bool bBattery(sScenario.find(_T("battery")) == 0 || sScenario == _T("mana_battery"));
     if (bBattery) fDistance = 5000.0f;
@@ -165,11 +166,11 @@ bool CGameServer::SetupLocalHeroBotItemTest(int iClientNumber, const tstring &sS
     else
     {
         const bool bStash(sScenario == _T("stash"));
-        if (sScenario == _T("blink_engage") || sScenario == _T("blink_escape") ||
+        if (bBlinkDuel || sScenario == _T("blink_escape") ||
             sScenario == _T("damage_lock") || sScenario == _T("close") || sScenario == _T("unsafe_tower"))
             Give(_T("Item_PortalKey"), true, bStash);
         if (sScenario != _T("blink_escape") && sScenario != _T("damage_lock")) Give(_T("Item_Morph"), true, bStash);
-        if (sScenario != _T("blink_engage") && sScenario != _T("blink_escape") && sScenario != _T("damage_lock") &&
+        if (!bBlinkDuel && sScenario != _T("blink_escape") && sScenario != _T("damage_lock") &&
             sScenario != _T("close") && sScenario != _T("unsafe_tower")) Give(_T("Item_Silence"), true, bStash);
     }
     if (sScenario == _T("chain"))
@@ -181,6 +182,8 @@ bool CGameServer::SetupLocalHeroBotItemTest(int iClientNumber, const tstring &sS
     pHero->SetHealth(pHero->GetMaxHealth());
     pHero->SetMana(pHero->GetMaxMana());
     pTarget->SetHealth(pTarget->GetMaxHealth());
+    if (sScenario == _T("blink_engage") || sScenario == _T("unsafe_tower"))
+        pTarget->SetHealth(pTarget->GetMaxHealth() * 0.40f);
     pTarget->SetMana(0.0f);
     if (sScenario == _T("blink_escape") || sScenario == _T("retreat_hex") || sScenario == _T("damage_lock"))
         pHero->SetHealth(pHero->GetMaxHealth() * 0.25f);

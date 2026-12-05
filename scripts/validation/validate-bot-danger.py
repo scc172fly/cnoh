@@ -135,6 +135,19 @@ try:
         check('guard_'+name,c['state']['threat_retreats']=='0')
         if name=='ally_support': check('nearby_ally_balances_two_enemies',c['state']['threat_enemies']=='2' and float(c['state']['threat_ratio'])<1.2)
         if name in ('duel','weak_enemy'): check(name+'_still_attacks',c['probe']['attack_target']==c['fixture']['target'])
+    setup('duel_reserve')
+    wait('low-mana duel stays active',lambda s:elapsed(1250))
+    c=snap()
+    check('low_mana_duel_preserves_escape_stun',int(c['state']['casts'])==0 and int(c['state']['mana_returns'])==0
+          and c['probe']['attack_target']==c['fixture']['target'])
+    setup('melee_pressure')
+    wait('early retreat and defensive stun',lambda s:
+         'defensive_stun' in section() and int(last(section(),'LocalBot: client=30 ').get('casts','0'))>0
+         and float(last(section(),'LocalBotItemProbe: ').get('target_health','inf')) <
+             float(last(section(),'LocalBotItemProbe: ').get('target_max_health','0')))
+    c=snap()
+    check('pyromancer_stuns_close_melee_before_critical_health',
+          any(x.get('retreat')=='heroes' and float(x['health'])>0.70 and float(x['ratio'])<1.55 for x in c['danger']))
     for name in ['low_health','high_level','outnumbered','dead_support','distant_support']:
         setup(name)
         wait(name+' retreats',lambda s:bool(retreats()),timeout=5)

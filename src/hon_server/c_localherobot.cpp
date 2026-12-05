@@ -29,6 +29,12 @@ bool UseHammerstormOpponent()
     return CompareNoCase(sv_localHeroBotHero, _T("Hero_Hammerstorm")) == 0;
 }
 
+bool CanPyromancerStun(const IEntityAbility *pStun, IUnitEntity *pTarget)
+{
+    return !pTarget->IsStunned() && !pTarget->IsImmobilized() && !pTarget->IsPerplexed() &&
+        !Game.IsImmune(pStun->GetCastEffectType(), pTarget->GetAdjustedImmunityType());
+}
+
 bool AimPyromancerWave(IHeroEntity *pHero, IEntityAbility *pWave, const UnitList &lUnits, CVec2f &v2Aim)
 {
     const CVec2f v2Position(pHero->GetPosition().xy());
@@ -409,18 +415,46 @@ void CGameServer::ThinkLocalHeroBots()
 
         bool bCasting(UseLocalHeroBotItems(pHero, pTarget, bTowerDanger, v2Home, bot));
         const bool bPyromancer(sHero == _T("Hero_Pyromancer"));
-        if (!bCasting && pTarget != nullptr && (bPyromancer || bHammerstorm) &&
+        const bool bPeel(bPyromancer && pTarget == nullptr && bot.uiThreatEnemies > 0 &&
+            (bot.sThreatReason == _T("heroes") || bot.sThreatReason == _T("recent_damage") ||
+            (bot.bRetreating && !bot.bThreatRetreating)));
+        if (!bCasting && ((pTarget != nullptr && (bPyromancer || bHammerstorm)) || bPeel) &&
             !pHero->GetBrain().IsCurrentBehaviorChanneling() &&
             (bot.uiLastOrder == INVALID_TIME || GetGameTime() - bot.uiLastOrder >= 1250))
         {
             int iSlot(-1);
-            CVec2f v2Aim(pTarget->GetPosition().xy());
+            CVec2f v2Aim(pTarget != nullptr ? pTarget->GetPosition().xy() : v2Position);
             uint uiTarget(INVALID_INDEX);
+            IEntityAbility *pStun(bPyromancer ? pHero->GetAbility(1) : nullptr);
+            const float fStunCost(pStun != nullptr && pStun->GetLevel() > 0 ? pStun->GetCurrentManaCost() : 0.0f);
+            // Leave room above the 18% mana-return threshold after the escape stun.
+            const float fManaFloor(pHero->GetMaxMana() * 0.22f);
             if (bHammerstorm)
             {
                 iSlot = ChooseHammerstormSpell(pHero, pTarget, bot.uiThreatEnemies == 0);
                 if (iSlot == 0) uiTarget = pTarget->GetIndex();
                 if (iSlot == 3) v2Aim = v2Position;
+            }
+            else if (bPeel)
+            {
+                if (pStun != nullptr && pStun->GetLevel() > 0 && pStun->CanActivate())
+                {
+                    float fClosest(SQR(pStun->GetRange()));
+                    for (IUnitEntity *pEnemy : lUnits)
+                    {
+                        if (!pEnemy->IsHero() || pEnemy->IsIllusion() || !pHero->IsEnemy(pEnemy) ||
+                            pEnemy->GetStatus() != ENTITY_STATUS_ACTIVE || !pHero->CanSee(pEnemy) ||
+                            !pHero->ShouldTarget(pEnemy) || !CanPyromancerStun(pStun, pEnemy)) continue;
+                        const CVec2f v2Enemy(pEnemy->GetPosition().xy());
+                        const float fDistance(DistanceSq(v2Position, v2Enemy));
+                        if (fDistance > fClosest || (fDistance > SQR(350.0f) &&
+                            pEnemy->GetCurrentAttackBehaviorTarget() != pHero->GetIndex() &&
+                            DotProduct(pEnemy->GetVelocity().xy(), v2Position - v2Enemy) <= 0.0f)) continue;
+                        fClosest = fDistance;
+                        v2Aim = v2Enemy;
+                        iSlot = 1;
+                    }
+                }
             }
             else if (pTarget->IsHero())
             {
@@ -430,7 +464,9 @@ void CGameServer::ThinkLocalHeroBots()
                 {
                     IEntityAbility *pAbility(pHero->GetAbility(aiCastSlots[ui]));
                     if (pAbility == nullptr || pAbility->GetLevel() == 0 || !pAbility->CanActivate() ||
-                        (aiCastSlots[ui] == 1 && (pTarget->IsStunned() || pTarget->IsImmobilized() || pTarget->IsPerplexed())) ||
+                        (aiCastSlots[ui] == 1 && !CanPyromancerStun(pAbility, pTarget)) ||
+                        pHero->GetMana() < pAbility->GetCurrentManaCost() + fManaFloor +
+                            (aiCastSlots[ui] == 1 ? 0.0f : fStunCost) ||
                         DistanceSq(v2Position, v2Aim) > SQR(pAbility->GetRange()))
                         continue;
                     iSlot = aiCastSlots[ui];
@@ -442,11 +478,8 @@ void CGameServer::ThinkLocalHeroBots()
                 LocalHeroBotTowerSafe(pHero, v2Position, true))
             {
                 IEntityAbility *pWave(pHero->GetAbility(0));
-                const IEntityAbility *pStun(pHero->GetAbility(1));
-                const float fStunCost(pStun != nullptr && pStun->GetLevel() > 0 ? pStun->GetCurrentManaCost() : 0.0f);
-                const float fReserve(MAX(fStunCost, pHero->GetMaxMana() * 0.25f));
                 if (pWave != nullptr && pWave->GetLevel() > 0 && pWave->CanActivate() &&
-                    pHero->GetMana() >= pWave->GetCurrentManaCost() + fReserve &&
+                    pHero->GetMana() >= pWave->GetCurrentManaCost() + fStunCost + fManaFloor &&
                     AimPyromancerWave(pHero, pWave, lUnits, v2Aim))
                     iSlot = 0;
             }
@@ -460,9 +493,13 @@ void CGameServer::ThinkLocalHeroBots()
                 cmd.uiIndex = uiTarget;
                 pHero->PlayerCommand(cmd);
                 bot.uiLastOrder = GetGameTime();
-                bot.uiActionLockUntil = GetGameTime() + MAX(1250u, pAbility->GetAdjustedCastTime() + 150);
+                // The escape order can cancel the backswing once the stun has fired.
+                bot.uiActionLockUntil = GetGameTime() + (bPeel ? pAbility->GetAdjustedActionTime() + 200 :
+                    MAX(1250u, pAbility->GetAdjustedCastTime() + 150));
                 bot.uiTargetUID = INVALID_INDEX;
                 ++bot.uiCasts;
+                if (bPeel)
+                    Console << _T("LocalBotDanger: client=") << it->first << _T(" defensive_stun") << newl;
                 bCasting = true;
             }
         }

@@ -230,20 +230,26 @@ bool CGameServer::UseLocalHeroBotItems(IHeroEntity *pHero, IUnitEntity *pTarget,
             return Order(pSilence, pEnemy, pEnemy->GetPosition().xy(), bRetreat ? _T("retreat_silence") : _T("silence"));
     }
 
-    // Lua leaves 250 units between Pyromancer and its target. Require a ready
-    // follow-up and reserve its mana; don't spend the key just to walk up empty.
+    // Keep the escape against a healthy melee hero. A safe finish still
+    // leaves enough space to land the follow-up without entering melee reach.
     IEntityAbility *pStun(pHero->GetAbility(1));
     const bool bStun(pStun != nullptr && pStun->GetLevel() > 0 && pStun->CanActivate());
     const float fFollowCost(pHex != nullptr ? pHex->GetCurrentManaCost() : bStun ? pStun->GetCurrentManaCost() : 0.0f);
     const float fFollowRange(bStun ? pStun->GetRange() : pHex != nullptr ? pHex->GetRange() : 0.0f);
+    const CAttackType *pAttackType(GetAttackType(pEnemy->GetAttackType()));
+    const bool bMelee(pAttackType != nullptr && pAttackType->GetName() == _T("melee"));
+    const float fOffset(bMelee ? 500.0f : 250.0f);
+    const bool bSafeCommit(!bMelee || (pEnemy->GetHealthPercent() <= 0.50f && pHero->GetHealthPercent() >= 0.70f));
     if (!bRetreat && pBlink != nullptr && (bStun || pHex != nullptr) && pHero->GetHealthPercent() >= 0.55f &&
+        bSafeCommit &&
         pHero->GetMana() >= pBlink->GetCurrentManaCost() + fFollowCost &&
-        fDistanceSq > MAX(SQR(650.0f), SQR(fFollowRange) * 0.8f) && fDistanceSq <= SQR(pBlink->GetRange() + 250.0f))
+        fDistanceSq > MAX(SQR(650.0f), SQR(fFollowRange) * 0.8f) && fDistanceSq <= SQR(pBlink->GetRange() + fOffset))
     {
-        const CVec2f v2Desired(pEnemy->GetPosition().xy() - Normalize(pEnemy->GetPosition().xy() - v2Position) * 250.0f);
+        const CVec2f v2Desired(pEnemy->GetPosition().xy() - Normalize(pEnemy->GetPosition().xy() - v2Position) * fOffset);
         const float fLength(MIN(pBlink->GetRange() - 16.0f, Distance(v2Position, v2Desired)));
         const CVec2f v2Land(v2Position + Normalize(v2Desired - v2Position) * fLength);
-        if (fLength >= MAX(200.0f, pBlink->GetMinRange()) && SafeLanding(v2Land, true))
+        if (fLength >= MAX(200.0f, pBlink->GetMinRange()) &&
+            DistanceSq(v2Land, pEnemy->GetPosition().xy()) <= SQR(fFollowRange) && SafeLanding(v2Land, true))
             return Order(pBlink, nullptr, v2Land, _T("blink_engage"));
     }
     return false;

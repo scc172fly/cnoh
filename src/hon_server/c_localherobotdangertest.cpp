@@ -57,7 +57,7 @@ bool CGameServer::SetupLocalHeroBotDangerTest(int iClientNumber, const tstring &
         Console << _T("LocalBotDangerTestAction: action=") << sScenario << _T(" time=") << GetGameTime() << newl;
         return true;
     }
-    const tstring sCases(_T(" duel low_health weak_enemy high_level outnumbered ally_support dead_support distant_support invisible illusion ally recent_damage creep_aggro tower_approach tower_chase tower_cover tower_edge_cover tower_aggro tower_projectile chase_distance chase_time retreat_hex retreat_blink channel base_return "));
+    const tstring sCases(_T(" duel duel_reserve melee_pressure low_health weak_enemy high_level outnumbered ally_support dead_support distant_support invisible illusion ally recent_damage creep_aggro tower_approach tower_chase tower_cover tower_edge_cover tower_aggro tower_projectile chase_distance chase_time retreat_hex retreat_blink channel base_return "));
     const bool bEdgeCover(sScenario == _T("tower_edge_cover"));
     const bool bMeleeCover(sScenario == _T("tower_melee_cover"));
     const bool bProtectedBase(sScenario == _T("protected_base"));
@@ -137,6 +137,7 @@ bool CGameServer::SetupLocalHeroBotDangerTest(int iClientNumber, const tstring &
         pTower->GetBrain().Killed(); pTower->GetBrain().Init();
     }
     if (sScenario == _T("chase_distance") || sScenario == _T("chase_time")) v2Enemy = v2Origin - CVec2f(900.0f, 0.0f);
+    if (sScenario == _T("melee_pressure")) v2Enemy = v2Origin - CVec2f(320.0f, 0.0f);
     if (sScenario == _T("base_return")) { v2Origin = CVec2f(12000.0f, 12000.0f); v2Enemy = CVec2f(5000.0f, 12000.0f); }
     if (bWave)
     {
@@ -149,6 +150,17 @@ bool CGameServer::SetupLocalHeroBotDangerTest(int iClientNumber, const tstring &
     Place(pHero, v2Origin); Place(pTarget, v2Enemy);
     pHero->SetHealth(pHero->GetMaxHealth()); pHero->SetMana(pHero->GetMaxMana());
     pTarget->SetHealth(pTarget->GetMaxHealth()); pTarget->SetMana(pTarget->GetMaxMana());
+    if (sScenario == _T("duel_reserve") || sScenario == _T("melee_pressure"))
+    {
+        IEntityAbility *pStun(pHero->GetAbility(1));
+        if (pStun == nullptr) return false;
+        if (pStun->GetLevel() == 0 && pStun->CanLevelUp()) pStun->LevelUp();
+        pStun->ResetCooldown();
+        if (sScenario == _T("duel_reserve"))
+            pHero->SetMana(pStun->GetCurrentManaCost() + 10.0f);
+        else
+            pHero->SetHealth(pHero->GetMaxHealth() * 0.80f);
+    }
     if (sScenario == _T("wave_low_mana")) pHero->SetMana(pHero->GetMaxMana() * 0.35f);
     if (sScenario == _T("low_health") || sScenario == _T("weak_enemy")) pHero->SetHealth(pHero->GetMaxHealth() * 0.55f);
     if (sScenario == _T("weak_enemy") || sScenario == _T("recent_damage")) pTarget->SetHealth(pTarget->GetMaxHealth() * 0.20f);

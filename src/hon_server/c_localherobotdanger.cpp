@@ -142,6 +142,8 @@ void CGameServer::UpdateLocalHeroBotDanger(IHeroEntity *pHero, const CVec2f &v2H
     bot.uiThreatEnemies = bot.uiThreatCreeps = bot.uiThreatProjectiles = 0;
     float fEnemy(0.0f), fSupport(Strength(pHero, pHero->GetLevel()));
     bool bTower(false), bTowerAggro(false);
+    const bool bPyromancer(pHero->GetTypeName() == _T("Hero_Pyromancer"));
+    bool bCloseMeleePressure(false);
     CVec2f v2Away(V2_ZERO);
     const UnitList &lUnits(GetUnitList());
     for (UnitList_cit it(lUnits.begin()); it != lUnits.end(); ++it)
@@ -164,6 +166,14 @@ void CGameServer::UpdateLocalHeroBotDanger(IHeroEntity *pHero, const CVec2f &v2H
             if (pUnit->IsHero() && !pUnit->IsIllusion() && fDistanceSq <= SQR(1200.0f))
             {
                 ++bot.uiThreatEnemies;
+                if (bPyromancer && fDistanceSq <= SQR(550.0f) && !pUnit->IsStunned() && !pUnit->IsImmobilized())
+                {
+                    const CAttackType *pAttackType(GetAttackType(pUnit->GetAttackType()));
+                    bCloseMeleePressure = bCloseMeleePressure ||
+                        (pAttackType != nullptr && pAttackType->GetName() == _T("melee") &&
+                        (fDistanceSq <= SQR(350.0f) || Attacking(pUnit, pHero->GetIndex()) ||
+                            DotProduct(pUnit->GetVelocity().xy(), v2Position - pUnit->GetPosition().xy()) > 0.0f));
+                }
                 // Lua's distance curve and capped level difference, normalized
                 // so an equal-health, equal-level duel is not itself a retreat.
                 const float fProximity(CLAMP(3.0f * (112810000.0f - fDistanceSq) /
@@ -201,6 +211,7 @@ void CGameServer::UpdateLocalHeroBotDanger(IHeroEntity *pHero, const CVec2f &v2H
     else if (bTower) sReason = bTowerAggro ? _T("tower_aggro") : _T("tower");
     else if (bot.uiThreatEnemies > 0 &&
         (bot.fThreatRatio >= 1.55f || (pHero->GetHealthPercent() <= 0.65f && bot.fThreatRatio >= 1.20f) ||
+        (bCloseMeleePressure && bot.fThreatRatio >= 1.10f) ||
         (bot.bThreatRetreating && bot.fThreatRatio >= 1.15f))) sReason = _T("heroes");
     else if (bot.uiThreatCreeps >= 3 && pHero->GetHealthPercent() < 0.75f) sReason = _T("creeps");
     else if ((bot.uiThreatEnemies > 0 || bot.uiThreatCreeps > 0) &&
