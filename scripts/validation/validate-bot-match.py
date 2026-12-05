@@ -168,9 +168,6 @@ Goto poll
                         commands = [
                             f"Set host_timeScale {args.scale}",
                             "Set svr_maxFramesPerHostFrame 5",
-                            "Set vid_postEffects false", "Set vid_shadows false",
-                            "Set vid_skipMeshRenderer true", "Set vid_skipTerrainRenderer true",
-                            "Set vid_skipFoliageRenderer true", "Set vid_skipEffectRenderer true",
                         ]
                         if args.opponent == "auto":
                             commands.append("LocalBotControl 0 true")
