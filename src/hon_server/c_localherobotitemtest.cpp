@@ -27,13 +27,15 @@ bool CGameServer::SetupLocalHeroBotItemTest(int iClientNumber, const tstring &sS
     CPlayer *pOpponent(GetPlayer(0));
     IHeroEntity *pHero(pPlayer != nullptr ? pPlayer->GetHero() : nullptr);
     IHeroEntity *pTarget(pOpponent != nullptr ? pOpponent->GetHero() : nullptr);
+    const bool bResetOnly(sScenario == _T("reset"));
     if (!sv_localHeroBotTests || !IsLocalHeroBotGame() || !m_pHostServer->GetPractice() ||
         GetGamePhase() < GAME_PHASE_PRE_MATCH || GetGamePhase() >= GAME_PHASE_ENDED ||
         pHero == nullptr || pTarget == nullptr || pHero == pTarget ||
-        pHero->GetTypeName() != _T("Hero_Pyromancer") || m_mapLocalHeroBots.find(iClientNumber) == m_mapLocalHeroBots.end())
+        (!bResetOnly && pHero->GetTypeName() != _T("Hero_Pyromancer")) ||
+        m_mapLocalHeroBots.find(iClientNumber) == m_mapLocalHeroBots.end())
         return false;
     const tstring sCases(_T(" blink_engage blink_escape hex silence chain retreat_hex no_mana cooldown stash recipe stunned_self perplexed_self stunned_target magic_immune invisible ally illusion out_of_range close damage_lock battery battery_empty battery_full mana_battery channel unsafe_tower "));
-    if (sCases.find(SPACE + sScenario + SPACE) == tstring::npos)
+    if (!bResetOnly && sCases.find(SPACE + sScenario + SPACE) == tstring::npos)
         return false;
 
     m_mapLocalHeroBots.erase(0); // The fixture target receives no bot controller.
@@ -91,6 +93,8 @@ bool CGameServer::SetupLocalHeroBotItemTest(int iClientNumber, const tstring &sS
     bot.bShopInitialized = true;
     bot.uiItemTestTargetUID = pTarget->GetUniqueID();
     bot.uiNextThink = GetGameTime() + 250;
+    if (bResetOnly)
+        return true;
 
     CVec2f v2Origin(8200.0f, 8200.0f);
     float fDistance(sScenario == _T("blink_engage") ? 1100.0f :

@@ -1,5 +1,6 @@
 """Real-engine threat/retreat/anti-dive integration checks, without UI control."""
 from pathlib import Path
+import argparse
 import json, math, re, subprocess, time, uuid
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -10,6 +11,11 @@ REQUEST = SCRIPTS/'cnoh-bot-danger-request.cfg'
 TOKEN = 'DANGER_'+uuid.uuid4().hex[:10]
 OUT = ROOT/'.local/logs'
 OUT.mkdir(parents=True,exist_ok=True)
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--melee', action='store_true', help='check Hammerstorm attacking a tower with creep cover')
+args = parser.parse_args()
+result_name = 'bot-melee-danger-runtime' if args.melee else 'bot-danger-runtime'
+hero = 'Hero_Hammerstorm' if args.melee else 'Hero_Pyromancer'
 report = {'reference':'honteam Community 566be1a8 RetreatFromThreat / core tower logic',
           'checks':{},'cases':{}}
 current = ''
@@ -73,6 +79,7 @@ def dist(a,b): return math.dist(vec(a),vec(b))
 
 (SCRIPTS/'cnoh-bot-danger-validation.cfg').write_text(f'''Sleep 4000
 Set sv_localHeroBot true
+Set sv_localHeroBotHero {hero}
 StartGame practice "BotDangerValidation" "map:caldavar mode:normal teamsize:1 spectators:0 referees:0 cheats:true"
 Set sv_localHeroBotTests true
 LocalBotItemTest 30 log
@@ -80,7 +87,7 @@ Echo {TOKEN}
 Set sv_preMatchTime 5000
 Set sv_heroSelectTime 10000
 @poll
-LocalBotPlay Hero_Hammerstorm
+LocalBotPlay
 LocalBotStatus
 FlushLogs
 Exec /scripts/cnoh-bot-danger-request.cfg
@@ -93,6 +100,31 @@ result=subprocess.run(['powershell.exe','-NoProfile','-File',str(launcher),'-Pro
 if result.returncode: raise RuntimeError(result.stdout+result.stderr)
 print(result.stdout.strip(),flush=True)
 try:
+    if args.melee:
+        wait('Hammerstorm leaves the fountain', lambda s:
+             last(s, 'LocalBot: client=30 ').get('hero') == hero and
+             last(s, 'LocalBot: client=30 ').get('stash_access') == '0', timeout=180)
+        setup('tower_melee_cover', 3)
+        fixture = last(section(), 'LocalBotDangerTest: ')
+        start_damage = float(fixture['building_damage'])
+        wait('melee siege under creep cover', lambda s:
+             float(last(section(), 'LocalBot: client=30 ').get('building_damage','0')) > start_damage,
+             timeout=20)
+        c = snap()
+        check('melee_hero_damages_tower_with_creep_cover', any(
+            probe['tower_covered'] == '1' and probe['attack_target'] == fixture['tower'] and
+            probe['tower_target'] not in ('4294967295', c['state']['hero_index'])
+            for probe in c['probes']))
+        request('LocalBotDangerTest 30 drop_cover','melee_cover_removed')
+        wait('melee hero retreats when creep cover is lost', lambda s:
+             bool(retreats()) and last(section(), 'LocalBot: client=30 ').get('mode') == 'evade_tower' and
+             last(section(), 'LocalBotDangerProbe: ').get('attack_target') != fixture['tower'], timeout=12)
+        c = snap()
+        check('melee_hero_stops_siege_without_creep_cover',
+              any(event.get('retreat','').startswith('tower') for event in c['danger']))
+        report['passed'] = True
+        raise SystemExit(0)
+
     wait('normal start and shopping',lambda s:last(s,'LocalBot: client=30 ').get('shop_goal')=='9'
          and last(s,'LocalBot: client=30 ').get('stash_access')=='0',timeout=360)
     check('normal_start_and_supply_stock',last(read(),'LocalBot: client=30 ')['supply_purchases']=='2')
@@ -215,7 +247,7 @@ except Exception as exc:
     report['passed']=False;report['error']=str(exc);raise
 finally:
     if current:snap()
-    (OUT/'bot-danger-runtime-validation.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
-    (OUT/'bot-danger-runtime-final.log').write_text(read(),encoding='utf-8')
+    (OUT/f'{result_name}-validation.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+    (OUT/f'{result_name}-final.log').write_text(read(),encoding='utf-8')
     request('Set host_timeScale 1\nSet sv_localHeroBotTests false\nQuit','quit')
-    print('Report:',OUT/'bot-danger-runtime-validation.json',flush=True)
+    print('Report:',OUT/f'{result_name}-validation.json',flush=True)

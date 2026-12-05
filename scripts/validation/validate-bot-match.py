@@ -79,6 +79,20 @@ def match_log(token):
     return ""
 
 
+def secret_shop_purchases(console):
+    purchases = None
+    for line in console.splitlines():
+        if not line.startswith("LocalBotShop: client=30 "):
+            continue
+        if " travel_store item=" in line:
+            purchases = set()
+        elif purchases is not None and " returned_from_store" in line:
+            yield purchases
+            purchases = None
+        elif purchases is not None and " bought=" in line:
+            purchases.add(line.split(" bought=", 1)[1].split(" ", 1)[0])
+
+
 def run(args):
     token = "Match_" + uuid.uuid4().hex[:10]
     start_marker = re.compile(rf"(?m)^{token}\r*$")
@@ -190,6 +204,7 @@ Goto poll
     finally:
         report["wall_seconds"] = round(time.monotonic() - started)
         native = match_log(token)
+        console = read_log(PROFILE_DIR / "console.log")
         events = native.splitlines()
         report["objectives"] = [line for line in events if OBJECTIVE_EVENT.match(line)]
         report["abilities"] = {}
@@ -241,11 +256,21 @@ Goto poll
                     line.endswith(f' target:"Hero_{player_hero}" owner:0')
                     for line in events if line.startswith("ABILITY_ACTIVATE ")
                 )
+            else:
+                visits = list(secret_shop_purchases(console))
+                report["secret_shop_purchases"] = [sorted(items) for items in visits]
+                report["checks"]["hammerstorm_buys_both_helm_parts_in_one_trip"] = any(
+                    {"Item_Lifetube", "Item_Beastheart"} <= items for items in visits
+                )
+                report["checks"]["hammerstorm_assembles_helm"] = any(
+                    line.startswith("ITEM_ASSEMBLE ") and ' player:30 ' in line and
+                    ' item:"Item_Shield2"' in line for line in events
+                )
         report["passed"] = all(report["checks"].values())
         stem = OUT / args.label
         try:
             stem.with_suffix(".json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-            stem.with_suffix(".console.log").write_text(read_log(PROFILE_DIR / "console.log"), encoding="utf-8")
+            stem.with_suffix(".console.log").write_text(console, encoding="utf-8")
             stem.with_suffix(".game.log").write_text(native, encoding="utf-8")
         finally:
             try:

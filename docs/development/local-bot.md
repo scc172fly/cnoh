@@ -11,8 +11,10 @@ Pyromancer's shopping policy follows `pyromancer_main.lua` and `behaviorLib.lua`
 It reuses owned components, chooses the cheapest remaining recipe variant, waits
 until the next goal is affordable, and uses normal shop transactions and recipe
 assembly. It shops at the fountain, walks to its side's secret shop for restricted
-components, then returns home to combine and organize equipment. It finishes
-recovering from the current fountain trip before setting out for the secret shop.
+components, then returns home to combine and organize equipment. It makes
+backpack space before leaving and buys multiple parts of the current recipe
+when the shop has them. It finishes recovering at the fountain before setting
+out for the secret shop.
 Shopping progress
 survives death; the most useful six assembled items are carried, with boots and
 Portal Key prioritized. Obsolete cheap items can be sold if all storage is full;
@@ -72,6 +74,9 @@ outside attack range, with a six-second target cooldown. Defensive control and
 blink remain available while escaping. Both heroes share these threat checks.
 Ranged siege approaches account for both units' footprints, matching the attack
 behavior's reach while retaining a margin for movement.
+In melee, the bot can stand alongside a healthy wave while a creep has the
+tower's attention. It backs out when that cover disappears or the tower turns
+on the hero.
 
 The mid-lane spawners identify the opposing melee and ranged barracks. The bot
 can attack them once their protections fall. The exposed enemy base has the
@@ -130,6 +135,8 @@ Developer console commands:
   `clear`, `drop_cover`, `hit`, and `flee` change the fixture environment without
   resetting the controller. `LocalBotStatus` reports threat reasons/ratios,
   retreat/resume counts, rejected tower approaches, chase breaks, and probes.
+  Run `python -X utf8 scripts/validation/validate-bot-danger.py --melee` to check
+  a Hammerstorm tower attack and retreat after losing creep cover.
 
 The controller is restricted to local/practice hosting and is inactive in replays.
 
@@ -141,6 +148,7 @@ After building, run the match validator from the repository root.
 python -X utf8 scripts/validation/validate-bot-match.py
 python -X utf8 scripts/validation/validate-bot-match.py --opponent auto --label bot-match-active
 python -X utf8 scripts/validation/validate-bot-match.py --bot-hero hammerstorm --opponent auto --label bot-match-hammerstorm
+python -X utf8 scripts/validation/validate-bot-match.py --bot-hero hammerstorm --label bot-match-hammerstorm-idle
 ```
 
 The default run keeps Hammerstorm in the fountain and requires Pyromancer to
@@ -148,7 +156,10 @@ damage the enemy base and win through the normal match result. The auto run
 enables the practice controller for the player side and accepts either team as
 the winner. The Hammerstorm run checks his equipment purchases and native
 ability activations. All runs use a private validation profile on port 11985.
+An idle-opponent run with `--bot-hero hammerstorm` also checks that the two
+Helm of the Black Legion components are bought during one secret shop visit.
 The report includes phase changes, hero activity, objective damage and the
 engine's winner.
 Game and console logs are saved under `.local/logs/`. A full run can take
-several minutes even with the test time scale.
+several minutes with the test time scale. The validation uses the normal
+battlefield renderer.

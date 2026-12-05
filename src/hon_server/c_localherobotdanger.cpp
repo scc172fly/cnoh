@@ -33,6 +33,14 @@ bool CGameServer::LocalHeroBotTowerCovered(IHeroEntity *pHero, IUnitEntity *pTow
     if (!pTower->IsTower() || Attacking(pTower, pHero->GetIndex())) return false;
     uint uiCover(0);
     const float fMyDistance(Distance(v2Position, pTower->GetPosition().xy()));
+    const CAttackType *pAttackType(GetAttackType(pHero->GetAttackType()));
+    const uint uiActiveTarget(pTower->GetBrain().GetCurrentAttackStateTarget());
+    const IUnitEntity *pFocusedCreep(GetUnitEntity(
+        uiActiveTarget != INVALID_INDEX ? uiActiveTarget : pTower->GetCurrentAttackBehaviorTarget()));
+    const bool bCanStandAlongside(pAttackType != nullptr && pAttackType->GetName() == _T("melee") &&
+        pFocusedCreep != nullptr && pFocusedCreep->IsCreep() && pFocusedCreep->GetTeam() == pHero->GetTeam() &&
+        pFocusedCreep->GetStatus() == ENTITY_STATUS_ACTIVE && pFocusedCreep->GetHealthPercent() >= 0.35f &&
+        DistanceSq(pFocusedCreep->GetPosition().xy(), pTower->GetPosition().xy()) < SQR(pTower->GetAttackRange()));
     const UnitList &lUnits(GetUnitList());
     for (UnitList_cit it(lUnits.begin()); it != lUnits.end(); ++it)
     {
@@ -40,8 +48,10 @@ bool CGameServer::LocalHeroBotTowerCovered(IHeroEntity *pHero, IUnitEntity *pTow
         if (!pAlly->IsCreep() || pAlly->GetTeam() != pHero->GetTeam() ||
             pAlly->GetStatus() != ENTITY_STATUS_ACTIVE || pAlly->GetHealthPercent() < 0.35f) continue;
         const float fDistance(Distance(pAlly->GetPosition().xy(), pTower->GetPosition().xy()));
-        // A dying creep or a creep behind us does not make an approach safe.
-        if (fDistance < pTower->GetAttackRange() && fDistance + 100.0f < fMyDistance)
+        // Melee heroes can stand alongside a healthy wave when a creep already
+        // has tower focus. The usual spacing still applies at other times.
+        if (fDistance < pTower->GetAttackRange() && (fDistance + 100.0f < fMyDistance ||
+            (bCanStandAlongside && fDistance <= fMyDistance + 100.0f)))
         {
             ++uiCover;
             if (uiCover >= 2) return true;

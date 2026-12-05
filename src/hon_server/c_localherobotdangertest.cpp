@@ -59,16 +59,19 @@ bool CGameServer::SetupLocalHeroBotDangerTest(int iClientNumber, const tstring &
     }
     const tstring sCases(_T(" duel low_health weak_enemy high_level outnumbered ally_support dead_support distant_support invisible illusion ally recent_damage creep_aggro tower_approach tower_chase tower_cover tower_edge_cover tower_aggro tower_projectile chase_distance chase_time retreat_hex retreat_blink channel base_return "));
     const bool bEdgeCover(sScenario == _T("tower_edge_cover"));
+    const bool bMeleeCover(sScenario == _T("tower_melee_cover"));
     const bool bProtectedBase(sScenario == _T("protected_base"));
     const bool bExposedBarracks(sScenario == _T("exposed_barracks"));
     const bool bObjective(bProtectedBase || bExposedBarracks || sScenario == _T("exposed_base"));
     const bool bWave(sScenario == _T("wave_cluster") || sScenario == _T("wave_sparse") ||
         sScenario == _T("wave_low_mana") || sScenario == _T("wave_enemy"));
-    if (!bObjective && !bWave && sCases.find(SPACE + sScenario + SPACE) == tstring::npos) return false;
+    if ((bMeleeCover && pHero->GetTypeName() != _T("Hero_Hammerstorm")) ||
+        (!bMeleeCover && !bObjective && !bWave && sCases.find(SPACE + sScenario + SPACE) == tstring::npos))
+        return false;
     SLocalHeroBot &oldBot(m_mapLocalHeroBots[iClientNumber]);
     for (uivector_cit it(oldBot.vDangerTestEntities.begin()); it != oldBot.vDangerTestEntities.end(); ++it)
     { IGameEntity *pUnit(GetEntityFromUniqueID(*it)); if (pUnit != nullptr) DeleteEntity(pUnit); }
-    if (!SetupLocalHeroBotItemTest(iClientNumber, _T("hex"))) return false;
+    if (!SetupLocalHeroBotItemTest(iClientNumber, bMeleeCover ? _T("reset") : _T("hex"))) return false;
     SLocalHeroBot &bot(m_mapLocalHeroBots[iClientNumber]);
     pHero->SetExperience(pHero->GetExperienceForLevel(5));
     pTarget->SetExperience(pTarget->GetExperienceForLevel(5));
@@ -126,7 +129,7 @@ bool CGameServer::SetupLocalHeroBotDangerTest(int iClientNumber, const tstring &
         if (pTower == nullptr) return false;
         bot.uiDangerTestTowerUID = pTower->GetUniqueID();
         const CVec2f v2Front(Normalize(v2Home - pTower->GetPosition().xy()));
-        const float fOffset(bEdgeCover ? 260.0f :
+        const float fOffset(bEdgeCover ? 260.0f : bMeleeCover ? 100.0f :
             (sScenario == _T("tower_approach") || sScenario == _T("tower_chase")) ? 300.0f : -200.0f);
         v2Origin = pTower->GetPosition().xy() + v2Front * (pTower->GetAttackRange() + fOffset);
         v2Enemy = sScenario == _T("tower_chase") ? pTower->GetPosition().xy() :
@@ -210,7 +213,7 @@ bool CGameServer::SetupLocalHeroBotDangerTest(int iClientNumber, const tstring &
     if (pTower != nullptr && sScenario != _T("tower_approach") && sScenario != _T("tower_chase"))
     {
         const CVec2f v2Front(Normalize(v2Home - pTower->GetPosition().xy()));
-        const float fCoverDistance(bEdgeCover ? 470.0f : 170.0f);
+        const float fCoverDistance(bEdgeCover ? 470.0f : bMeleeCover ? 240.0f : 170.0f);
         IUnitEntity *pFirstCover(nullptr);
         for (uint ui(0); ui < 3; ++ui)
         {

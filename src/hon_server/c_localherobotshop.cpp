@@ -181,6 +181,40 @@ const SItemPlan *NextCraft(const SItemPlan &plan)
     return &plan;
 }
 
+ushort NextPurchase(const SItemPlan &craft)
+{
+    for (const SItemPlan &part : craft.vChildren)
+        if (part.uiOwned == INVALID_INDEX)
+            return part.unType;
+    // Manual recipes still need to be bought when their listed price is zero.
+    return !craft.bAuto && craft.uiRecipe == INVALID_INDEX ? craft.unType : INVALID_ENT_TYPE;
+}
+
+ushort NextStorePurchase(IHeroEntity *pHero, const SShopGoal &goal, ushort unStore, uint uiGold)
+{
+    if (goal.uiCount != 1)
+        return INVALID_ENT_TYPE;
+
+    set<uint> setUsed;
+    const SItemPlan plan(PlanItem(pHero, EntityRegistry.LookupID(goal.sItem), setUsed, 0, true));
+    if (!plan.bValid || plan.uiOwned != INVALID_INDEX || plan.uiCost > uiGold)
+        return INVALID_ENT_TYPE;
+
+    const ushort unItem(NextPurchase(*NextCraft(plan)));
+    if (unItem == INVALID_ENT_TYPE)
+        return INVALID_ENT_TYPE;
+    const tstring &sItem(EntityRegistry.LookupName(unItem));
+    ushort unShop(INVALID_ENT_TYPE);
+    int iShopSlot(-1);
+    if (!pHero->GetAccessableShop(sItem, unShop, iShopSlot) || unShop != unStore || !pHero->CanAccessItem(sItem))
+        return INVALID_ENT_TYPE;
+
+    for (int iSlot(INVENTORY_START_BACKPACK); iSlot <= INVENTORY_END_BACKPACK; ++iSlot)
+        if (pHero->GetItem(iSlot) == nullptr)
+            return unItem;
+    return INVALID_ENT_TYPE;
+}
+
 int FindSlot(IHeroEntity *pHero, uint uiUID)
 {
     if (uiUID == INVALID_INDEX)
@@ -264,8 +298,8 @@ bool CGameServer::ShopLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, SLocalH
     };
 
     // This older game sells several late-game components only at a physical
-    // secret shop. Walk there using normal orders and bring the purchase home;
-    // never grant shop access or spawn equipment to bypass those restrictions.
+    // secret shop. Buy every reachable part of the current recipe that fits
+    // before returning home to organize and assemble it.
     if (bot.uiShopStoreUID != INVALID_INDEX)
     {
         CTeamInfo *pTeam(GetTeam(pPlayer->GetTeam()));
@@ -305,7 +339,20 @@ bool CGameServer::ShopLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, SLocalH
         const tstring &sItem(EntityRegistry.LookupName(ushort(bot.uiShopTripItem)));
         if (pHero->GetAccessableShop(sItem, unShop, iSlot) && pHero->CanAccessItem(sItem))
         {
-            Buy(ushort(bot.uiShopTripItem), unShop, iSlot);
+            if (Buy(ushort(bot.uiShopTripItem), unShop, iSlot))
+            {
+                const SShopGoal &goal(build.pGoals[bot.uiShopGoal]);
+                const ushort unNext(NextStorePurchase(pHero, goal, unShop, pPlayer->GetGold()));
+                if (unNext != INVALID_ENT_TYPE)
+                {
+                    bot.uiShopTripItem = unNext;
+                    bot.sShopStatus = _T("buying");
+                    pHero->PlayerCommand(SUnitCommand(UNITCMD_STOP));
+                    Console << _T("LocalBotShop: client=") << pPlayer->GetClientNumber()
+                        << _T(" continue_store item=") << EntityRegistry.LookupName(unNext) << newl;
+                    return true;
+                }
+            }
             bot.bShopReturning = true;
             ShopMove(pHero, pTeam->GetHeroSpawnPosition().xy());
             bot.sShopStatus = _T("return_base");
@@ -396,11 +443,7 @@ bool CGameServer::ShopLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, SLocalH
                 return false;
             }
 
-            ushort unBuy(INVALID_ENT_TYPE);
-            for (vector<SItemPlan>::const_iterator it(pCraft->vChildren.begin()); it != pCraft->vChildren.end(); ++it)
-                if (it->uiOwned == INVALID_INDEX) { unBuy = it->unType; break; }
-            if (unBuy == INVALID_ENT_TYPE && !pCraft->bAuto && pCraft->uiRecipe == INVALID_INDEX)
-                unBuy = pCraft->unType; // Includes manual recipes whose cost is zero.
+            const ushort unBuy(NextPurchase(*pCraft));
             if (unBuy == INVALID_ENT_TYPE)
             {
                 // All parts exist, including a previously purchased recipe.
@@ -440,25 +483,33 @@ bool CGameServer::ShopLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, SLocalH
                         return false;
                     }
 
-                    // Reserve a real backpack slot before leaving stash range.
-                    int iEmpty(-1), iStash(-1), iStore(-1), iWorst(INT_MAX);
+                    // Make room for components sold on this visit. If stash
+                    // space runs out, a trip with at least one slot can proceed.
+                    uint uiStoreParts(0);
+                    for (const SItemPlan &part : pCraft->vChildren)
+                        if (part.uiOwned == INVALID_INDEX &&
+                            std::find(pSecret->GetItems().begin(), pSecret->GetItems().end(),
+                                EntityRegistry.LookupName(part.unType)) != pSecret->GetItems().end())
+                            ++uiStoreParts;
+                    uint uiEmpty(0);
+                    int iStash(-1), iStore(-1), iWorst(INT_MAX);
                     for (int iSlot(INVENTORY_START_BACKPACK); iSlot <= INVENTORY_END_BACKPACK; ++iSlot)
                     {
                         IEntityItem *pItem(pHero->GetItem(iSlot));
-                        if (pItem == nullptr) iEmpty = iSlot;
+                        if (pItem == nullptr) ++uiEmpty;
                         else if (!pItem->GetNoStash() && setUsed.count(pItem->GetUniqueID()) == 0 && ItemPriority(pItem) < iWorst)
                         { iStore = iSlot; iWorst = ItemPriority(pItem); }
                     }
                     for (int iSlot(INVENTORY_START_STASH); iSlot <= INVENTORY_END_STASH; ++iSlot)
                         if (pHero->GetItem(iSlot) == nullptr) { iStash = iSlot; break; }
-                    if (iEmpty < 0)
+                    if (uiEmpty < MAX(1u, uiStoreParts) && iStore >= 0 && iStash >= 0)
                     {
-                        if (iStore >= 0 && iStash >= 0)
-                        {
-                            MoveItem(pPlayer->GetClientNumber(), pHero->GetIndex(), iStore, iStash);
-                            bot.sShopStatus = _T("organizing");
-                            return true;
-                        }
+                        MoveItem(pPlayer->GetClientNumber(), pHero->GetIndex(), iStore, iStash);
+                        bot.sShopStatus = _T("organizing");
+                        return true;
+                    }
+                    if (uiEmpty == 0)
+                    {
                         bot.sShopStatus = _T("no_space");
                         return false;
                     }
