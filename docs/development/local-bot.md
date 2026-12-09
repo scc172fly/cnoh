@@ -1,10 +1,11 @@
 # Local practice bot
 
 The local/practice server fills an empty opposing team with Pyromancer by
-default and can use Hammerstorm instead. Both bots follow Caldavar's middle
+default. The configured opponent can use any of the 85 heroes registered in
+the bundled roster. The bots follow Caldavar's middle
 lane, attack creeps, heroes and objectives, recover at the fountain, and
 return after respawning. They use the native C++ controller with individual
-spell and equipment priorities.
+primary abilities and shared equipment plans.
 
 Pyromancer's shopping policy follows `pyromancer_main.lua` and `behaviorLib.lua` from
 [honteam's bot scripts](https://github.com/honteam/Heroes-of-Newerth-Bots/tree/566be1a8bcf9458c68ccae7e07380392ba948ed5/bots).
@@ -22,6 +23,10 @@ reserved components and expensive gear are protected. Purchases obey normal gold
 stock and inventory restrictions. Hammerstorm buys a buckler, Steam Boots,
 Helm of the Black Legion, Abyssal Skull and Shieldbreaker using the same shop
 and recovery logic.
+After the general profiles finish their lane purchases, their primary attribute
+determines the mid- and late-game shopping goals. They buy and assemble these
+items through the same shops and recipes. Once the first mid-game goal is
+complete, the inventory sort favors equipped gear over opening consumables.
 The older asset set also needs Mana Battery and Power Supply registered in its
 existing accessories and recipes shops; their original definitions/prices are used.
 
@@ -39,9 +44,10 @@ increments the item-use counters.
 Mana Battery's original mana-recovery XML used an ignored `a` parameter; it now
 uses `amount`, so spending charges restores both health and mana as intended.
 
-Pyromancer also uses Runes of the Blight, Health Potions and Mana Potions. It
-chooses a visible tree in the cone toward home, drinks outside visible attack
-threats/recent damage, avoids duplicate regeneration buffs, and stays back while
+Pyromancer, Hammerstorm and the 81 general hero profiles use Runes of the Blight,
+Health Potions and Mana Potions. The controller chooses a visible tree toward
+home, drinks outside visible attack threats and recent damage, avoids duplicate
+regeneration buffs, and stays back while
 recovering. Consumables use normal cast orders, charge consumption, tree death
 and regeneration states; using the last charge is still observed correctly when
 the item entity disappears. Early fountain visits stock at most one health and
@@ -65,6 +71,11 @@ a tactical retreat. This retreat waits for two safe seconds before resuming the
 lane; critical fountain trips retain their separate recovery/shopping policy.
 Recent damage is sampled from health loss, not a full Lua combat-event host.
 
+General hero profiles give a recently sighted opponent space for a few seconds
+after returning to the lane. A nearby attack, significant damage, or a second
+opponent can still trigger a retreat. Retreat scoring also steers around visible
+neutral camps, and an attacking Kongor triggers an immediate escape attempt.
+
 Attacks and offensive items check the expected approach position and the route
 segment against visible enemy defenses, including fountain attackers. Tower
 approaches stop outside range without healthy allied creep cover. Attacking a
@@ -77,6 +88,13 @@ behavior's reach while retaining a margin for movement.
 In melee, the bot can stand alongside a healthy wave while a creep has the
 tower's attention. It backs out when that cover disappears or the tower turns
 on the hero.
+The general hero profiles prioritize a covered tower over nearby creeps long
+enough to land an attack. Fights with reachable heroes still compete for that
+window, and the defense and cover checks apply before the tower is considered.
+While farming, these profiles favor a creep already in attack reach that the
+minimum normal attack is expected to finish. The estimate accounts for the
+creep's armor and leaves a margin for regeneration. The preference waits for
+a swing at another target to finish.
 
 The mid-lane spawners identify the opposing melee and ranged barracks. The bot
 can attack them once their protections fall. The exposed enemy base has the
@@ -90,14 +108,61 @@ backs away earlier and can spend the reserved stun to stop a pursuer. Portal
 Key stays available for escape against healthy melee heroes. If Pyromancer
 blinks to finish a wounded melee target, it lands at a distance where it can
 follow up with control.
+Armadon, Defiler, Electrician and Sordit use a wave spell when it can hit at
+least three visible creeps. They save mana for their primary hero ability, and
+hold the wave spell when a visible enemy hero or unsafe tower approach makes
+the cast risky. Electrician needs four creeps and reserves at least 30 percent
+of his maximum mana after using his wave spell.
 Hammerstorm learns his hammer first and uses it on nearby enemy heroes. He
-activates his ultimate in close hero fights and while sieging a healthy
+ends distant pursuits after four seconds or 650 units outside melee range.
+When a fleeing target enters tower protection, Hammerstorm stops following
+and looks for a covered tower or enemy creeps. An active tower in reach of a
+safe approach outranks nearby creeps. To enter its range, Hammerstorm needs
+a healthy allied creep drawing tower fire, and waits at least 3.5 seconds
+after losing cover or drawing tower fire before trying to enter again.
+Hammerstorm activates his ultimate in close hero fights and while sieging a healthy
 structure when he has enough mana left for the hammer.
+Maliken, Predator and WolfMan activate their attack buffs once a hero or a
+healthy, covered tower is in attack reach. They save mana for their primary
+ability. They hold the buff while chasing, clearing a wave or facing an
+uncovered tower.
+Legionnaire and Pestilence share close-range control and follow-up attack logic.
+Legionnaire taunts nearby heroes and reserves Cull for targets below its
+execute threshold. Pestilence stuns nearby heroes and applies Swarm to eligible
+targets while leaving enough mana for his stun. When it is safe, Pestilence
+uses the stun to clear clustered enemy creeps if he can still afford his next
+stun. He favors the wave over pursuing a healthy hero out of reach and takes
+available tower hits under the general tower safety rules. Both buy lane
+supplies, Power Supply and Steam Boots.
+Against a lone Pyromancer, Pestilence checks whether the enemy is in striking
+range, attacking, or has just landed a hit before retreating on the threat
+ratio. On returning, he briefly farms from the safe side of the wave and
+avoids moving back into Pyromancer's range. Tower aggro and burst damage still
+trigger immediate defensive decisions.
+
+Andromeda, Centaur, Dragon Knight, Dwarf Magi, Leechking and Leoric use control
+profiles for their primary stun, follow-up attacks and lane shopping. The
+controller checks the ability's own targeting rules for targeted and
+self-centered stuns. Dwarf Magi also uses his slow while reserving enough mana
+for another stun.
+Admiral, Behemoth, Deadwood, Forsaken Archer, Gladiator and Witch Slayer aim
+their ground control at opposing heroes. The controller accounts for their
+movement before impact. It reserves long-delay casts for slow or stationary
+targets.
 
 After building, launch `NoH` with `-autoexec "Exec /scripts/local-bot-match.cfg"`
 for a one-player Hammerstorm versus Pyromancer match. On this Windows workspace,
 `Start-Bot-Match.cmd` in this repository uses the prepared build.
 Pass `-BotHero Hero_Hammerstorm` to play Pyromancer against Hammerstorm.
+Pass `-BotHero Hero_Legionnaire` or `-BotHero Hero_Pestilence` to play
+Hammerstorm against either of the melee bots.
+Use the same option with the registered hero name, such as `Hero_DwarfMagi`,
+to select another supported opponent.
+Pass `-Quick` to play a full match at normal speed with faster income and
+experience and lighter tower defenses. The launcher selects the game's Easy
+Mode economy. This 1v1 sends siege creeps every six waves with the default
+lane settings and reaches larger lane formations earlier. Destroy the enemy
+base to win.
 
 In-game controls: right-click moves/attacks and left-click selects. F10 toggles
 the menu and Escape closes it. F1 selects your hero. The camera follows your own
@@ -133,6 +198,12 @@ Developer console commands:
   `threatened`, `refill`, `health_return`, `mana_return`, and `gold_return`.
   `LocalBotStatus` also reports consumption counts, return reasons, shopping
   costs, and regeneration states through `LocalBotSupplyProbe`.
+  Run `python -X utf8 scripts/validation/validate-bot-sustain.py --shared-hero Electrician --volume 5`
+  to check actual consumable effects and safety guards for a roster hero.
+- Run `python -X utf8 scripts/validation/validate-bot-shop.py --roster-hero Electrician --volume 5`
+  to check the strength shopping plan. Use Chronos or Defiler to check agility
+  or intelligence. Each case verifies shop access, paid purchases, recipe
+  assembly and the equipment carried in the active backpack.
 - With the same private-practice flag, `LocalBotDangerTest 30 <scenario>` prepares
   `duel`, `low_health`, `high_level`, `outnumbered`, `ally_support`, `creep_aggro`,
   `tower_chase`, `tower_cover`, `tower_aggro`, `tower_projectile`, `chase_distance`,
@@ -142,8 +213,90 @@ Developer console commands:
   retreat/resume counts, rejected tower approaches, chase breaks, and probes.
   Run `python -X utf8 scripts/validation/validate-bot-danger.py --melee` to check
   a Hammerstorm tower attack and retreat after losing creep cover.
+  Run `python -X utf8 scripts/validation/validate-bot-danger.py --control-hero Legionnaire`
+  or pass another control-profile hero to verify the actual control effect,
+  follow-up attacks and respect for an enemy tower. Pestilence's checks also
+  cover clearing a wave, saving one stun's worth of mana, using creep cover to
+  attack a tower, backing off when that cover is lost, and returning to the
+  lane after pressure from Pyromancer.
+  Use `--control-batch Andromeda Centaur DragonKnight DwarfMagi Leechking Leoric`
+  to run those short checks in one practice session. The fixture spawns a fresh
+  bot hero before each set of checks. Full-match validation still starts with
+  ordinary hero selection on each side.
+  Use `--siege-hero Electrician` to check that a roster hero hits the tower with
+  creep cover and backs off when the cover goes away.
+  Use `--reentry` for the Armadon lane-return scenario, or `--neutral-retreat`
+  to verify that Chronos retreats away from an attacking Kongor.
+  Use `--wave-batch Armadon Defiler Electrician Sordit` to check a spell clearing
+  the target group and saving the cast for sparse waves, low mana and visible heroes.
+  Use `--wave-batch Bubbles Centaur Ursa` to check that these heroes spend the
+  spell on groups of low-health creeps and save it when the wave is healthy.
+  Use `--wave-batch Admiral Gladiator` to check delayed area spells against
+  weakened, tightly grouped creeps. The bot saves the spell when the creeps
+  are still moving, a visible hero is nearby, or mana is low.
+  Use `--buff-batch Maliken Predator WolfMan` to check self buffs and follow-up
+  damage in duels and at covered towers, with guards for low mana and lost cover.
+  `--buff-batch Scar Windrunner` checks the same guards. Scar buffs first when
+  the opponent is already in attack range and the bot can still afford its leap.
+  Use `--last-hit-batch Behemoth Predator Scout Soulstealer` to check which
+  target the controller orders, and whether the bot receives the last hit.
+  Use `--farm-pressure-batch Sniper Soulstealer Vindicator` to check early
+  last-hit decisions near a healthy opponent and against a weakened opponent.
+  Use `--stealth-escape-batch Scout BountyHunter PhantomLancer` to check that
+  a retreat breaks enemy hero vision, reserves mana during ordinary retreats,
+  and can spend its remaining mana when the hero is in immediate danger.
+  Use `--mobility-escape-batch Chronos Javaras` to check that these heroes can
+  break pursuit with their movement abilities and can continue toward base
+  from the landing point.
+  Use `--follow-up-batch Hellbringer Voodoo WitchSlayer` to check targeted
+  follow-ups, reserve mana for the primary spell and avoid overlapping disables.
+  The same suite checks Armadon's slow, Corrupted Disciple's damage link, and
+  Sordit's accuracy debuff with `--follow-up-batch Armadon CorruptedDisciple Sordit`.
+  `--follow-up-batch PuppetMaster Shaman` checks Puppet Master's follow-up
+  control and Shaman's slow while preserving mana for the primary ability.
+  Use `--siege-support-batch Accursed Jereziah Shaman` to check native shielding
+  and healing on the allied creep tanking the tower. The bot reserves mana for
+  its own recovery and waits for a covered tower attack window.
+  Use `--pet-tower-batch WolfMan Yogi` to check that pets join a covered siege
+  and leave the tower's range when it starts attacking them.
+  Use `--recruit-batch Ophelia Tempest` to check that captured creeps and
+  elementals join lane attacks. The bot saves the spell in the presence of an
+  enemy hero and reserves mana for its primary ability.
 
 The controller is restricted to local/practice hosting and is inactive in replays.
+
+## Hero profiles and roster checks
+
+The shared profiles give each hero a primary ability for damage, control,
+recovery, a buff, an approach or a summon. Pyromancer and Hammerstorm use
+dedicated decisions. Add or update a shared profile in
+`src/hon_server/c_localherobotprofile.h` and record the expected ability and
+effect in `scripts/validation/control_heroes.py`. The controller uses the
+native ability's targeting rules and range. Ground abilities can specify an
+impact delay. Abilities that move their caster are also checked against the
+enemy tower boundary along the route.
+Some abilities grant separate cast buttons when learned. Soulstealer and
+Zephyr specify the slot to learn as well as the slot to cast.
+
+Techies can place a mine within cast range toward an approaching hero or creep.
+He checks tower safety and spacing from existing allied mines before planting.
+Chipper keeps enough mana for at least one rocket and favors a tower shot when
+his wave covers the tower, the tower is already in attack range, and pressure
+from the enemy is low.
+
+Run the relevant profiles together with `--control-batch`. The checks verify
+the primary ability's effect, follow-up attacks and the tower boundary.
+The roster runner checks all 85 heroes and writes one summary under `.local/logs/`.
+Its shared-profile sweep uses one practice session. Pyromancer and Hammerstorm
+run through their dedicated checks in separate sessions.
+
+```powershell
+python -X utf8 scripts/validation/validate-bot-roster.py --volume 5
+```
+
+Pair representative heroes for full matches with `--swap`. The short checks
+cover the primary ability and shared safety behavior. Full matches show how
+the heroes move through the lane, recover, and pressure objectives over time.
 
 ## Full-match validation
 
@@ -154,6 +307,10 @@ python -X utf8 scripts/validation/validate-bot-match.py
 python -X utf8 scripts/validation/validate-bot-match.py --opponent auto --label bot-match-active
 python -X utf8 scripts/validation/validate-bot-match.py --bot-hero hammerstorm --opponent auto --label bot-match-hammerstorm
 python -X utf8 scripts/validation/validate-bot-match.py --bot-hero hammerstorm --label bot-match-hammerstorm-idle
+python -X utf8 scripts/validation/validate-bot-match.py --bot-hero pestilence --player-hero pyromancer --opponent auto --swap --scale 4 --minutes 60 --volume 5 --label pestilence-push
+python -X utf8 scripts/validation/validate-bot-match.py --bot-hero pestilence --player-hero pyromancer --opponent auto --swap --scale 4 --minutes 60 --volume 5 --label pestilence-reentry --compare-to pestilence-push
+python -X utf8 scripts/validation/validate-bot-match.py --bot-hero scout --player-hero soulstealer --opponent auto --swap --scale 4 --lane-window 10 --volume 5 --label lane-opening
+python -X utf8 scripts/validation/validate-bot-match.py --opponent auto --quick --scale 1 --volume 5 --label quick-match
 ```
 
 The default run keeps Hammerstorm in the fountain and requires Pyromancer to
@@ -161,10 +318,34 @@ damage the enemy base and win through the normal match result. The auto run
 enables the practice controller for the player side and accepts either team as
 the winner. The Hammerstorm run checks his equipment purchases and native
 ability activations. All runs use a private validation profile on port 11985.
+The validator opens the development hero pool when the requested player hero
+belongs to it and checks the actual draft in the native game log.
+An explicitly requested bundled hero from a disabled pool can be drafted in
+the private practice fixture. The fixture flag turns off when play begins.
 An idle-opponent run with `--bot-hero hammerstorm` also checks that the two
 Helm of the Black Legion components are bought during one secret shop visit.
 The report includes phase changes, hero activity, objective damage and the
-engine's winner.
+engine's winner. With `--swap`, the additional `*-swaps.json` report puts
+both sides' results together, including primary ability activations,
+tower damage, deaths, assembled items and the reason for each retreat counted
+in the match. The report also counts retreats within four game seconds of
+returning to the lane. For summoned pets it records tower damage, deaths,
+and how often a tower killed the pet.
+The report records lane-creep damage from logged spell effects by source.
+It also reports the longest time a hero stayed in place while returning to
+base, with time spent recovering or shopping at the base excluded.
+`--compare-to` pairs the same heroes and sides from an earlier swap report and
+writes changes in direct tower damage, deaths, retreats and other match metrics.
+It reports tower damage and return rates per ten game minutes alongside totals.
+Full-match runs verify from the native game log that the losing team's base was
+destroyed when the game declared the winner. `--quick` also checks the faster
+economy, the earlier siege wave and target duration. Use `--scale 1` to measure
+the pace at normal play speed. If a full-match run reaches the `--minutes`
+observation limit before the base falls, the validation fails. `--lane-window`
+measures a fixed opening segment and reports early creep kills from the native
+game log.
+Older console logs only have sampled timestamps, so their rapid-retreat counts
+have lower timing precision.
 Game and console logs are saved under `.local/logs/`. A full run can take
 several minutes with the test time scale. The validation uses the normal
 battlefield renderer, leaves the cursor free to move between windows and

@@ -5,7 +5,6 @@
 #include "../hon_shared/i_heroentity.h"
 #include "../hon_shared/i_entityitem.h"
 #include "../hon_shared/i_entityability.h"
-#include "../k2/s_traceinfo.h"
 
 namespace
 {
@@ -175,13 +174,7 @@ bool CGameServer::UseLocalHeroBotItems(IHeroEntity *pHero, IUnitEntity *pTarget,
 
     auto SafeLanding = [&](const CVec2f &v2Land, bool bEngage) -> bool
     {
-        if (!IsInBounds(v2Land.x, v2Land.y)) return false;
-        CVec3f v3Land(GetTerrainPosition(v2Land));
-        v3Land.z += 1.0f;
-        STraceInfo trace;
-        TraceBox(trace, v3Land, v3Land + CVec3f(0.0f, 0.0f, CONTACT_EPSILON * 1.25f),
-            pHero->GetBounds(), TRACE_UNIT_MOVEMENT, pHero->GetWorldIndex());
-        if (trace.bStartedInSurface) return false;
+        if (!LocalHeroBotCanLand(pHero, v2Land)) return false;
         uint uiEnemies(0), uiAllies(1); // Include the blinking hero.
         for (UnitList_cit it(lUnits.begin()); it != lUnits.end(); ++it)
         {

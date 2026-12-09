@@ -122,6 +122,7 @@ CVAR_BOOL(          sv_spawnCritters,           true);
 // https://dota2.fandom.com/wiki/Lane_Creeps
 CVAR_UINTF(         g_creepWaveInterval,            SecToMs(30u),               CVAR_GAMECONFIG);
 CVAR_UINTF(         g_creepSiegeInterval,           10,                         CVAR_GAMECONFIG);
+CVAR_BOOL(          cnohLocalShortMatch,            false);
 ARRAY_CVAR_UINTF(   g_creepFormationIndexes,        _T("0,31,61,71,81,91"),     CVAR_GAMECONFIG);
 ARRAY_CVAR_UINTF(   g_creepMeleeCount,              _T("3, 4, 5, 5, 5, 6"),     CVAR_GAMECONFIG);
 ARRAY_CVAR_UINTF(   g_creepRangedCount,             _T("1, 1, 1, 1, 2, 2"),     CVAR_GAMECONFIG);
@@ -9213,12 +9214,27 @@ void    CGameServer::SpawnCreeps()
         Game.BroadcastGameData(buffer, true);
     }
 
+    const CGameInfo *pGameInfo(GetGameInfo());
+    const bool bShortPractice(cnohLocalShortMatch && pGameInfo != nullptr && IsLocalHeroBotGame() && m_pHostServer->GetPractice() &&
+        pGameInfo->GetTeamSize() == 1 && pGameInfo->HasGameOptions(GAME_OPTION_EASY_MODE));
+    const uint uiFormationWave(m_uiCreepWaveCount + (bShortPractice ? m_uiCreepWaveCount / 2 : 0));
     uint uiBaseFormationIndex(0);
     for (uint ui(0); ui < g_creepFormationIndexes.GetSize(); ++ui)
     {
-        if (m_uiCreepWaveCount >= g_creepFormationIndexes.GetValue(ui))
+        if (uiFormationWave >= g_creepFormationIndexes.GetValue(ui))
             uiBaseFormationIndex = ui;
     }
+    if (bShortPractice && uiBaseFormationIndex > 0 && m_uiCreepWaveCount > 0)
+    {
+        const uint uiPreviousWave(m_uiCreepWaveCount - 1);
+        if (uiPreviousWave + uiPreviousWave / 2 < g_creepFormationIndexes.GetValue(uiBaseFormationIndex))
+            Console << _T("LocalBotShortMatch: formation=") << uiBaseFormationIndex << _T(" wave=") << m_uiCreepWaveCount
+                    << _T(" time=") << GetMatchTime() << newl;
+    }
+    const uint uiSiegeInterval(bShortPractice ? MIN(g_creepSiegeInterval.GetValue(), 6u) : g_creepSiegeInterval.GetValue());
+    const bool bSiegeWave(uiSiegeInterval != 0 && m_uiCreepWaveCount > 0 && m_uiCreepWaveCount % uiSiegeInterval == 0);
+    if (bShortPractice && bSiegeWave && m_uiCreepWaveCount == uiSiegeInterval)
+        Console << _T("LocalBotShortMatch: siege_wave=") << m_uiCreepWaveCount << _T(" time=") << GetMatchTime() << newl;
 
     // Spawn creeps
     for (uivector_it it(vSpawners.begin()); it != itEnd; ++it)
@@ -9264,7 +9280,7 @@ void    CGameServer::SpawnCreeps()
             for (uint ui(0); ui < g_creepRangedCount.GetValue(uiFormationIndex); ++ui)
                 pTeam->SpawnCreep(g_creepTeam1Ranged, pSpawner, iRangedCreepLevel, uiTeamCreepUpgradeLevel);
 
-            if ((m_uiCreepWaveCount > 0 && (m_uiCreepWaveCount % g_creepSiegeInterval == 0)) || pTeam->GetTeamID() == GetWinningTeam())
+            if (bSiegeWave || pTeam->GetTeamID() == GetWinningTeam())
             {
                 for (uint ui(0); ui < g_creepSiegeCount.GetValue(uiFormationIndex); ++ui)
                     pTeam->SpawnCreep(g_creepTeam1Siege, pSpawner, 1, uiTeamCreepUpgradeLevel);
@@ -9278,7 +9294,7 @@ void    CGameServer::SpawnCreeps()
             for (uint ui(0); ui < g_creepRangedCount.GetValue(uiFormationIndex); ++ui)
                 pTeam->SpawnCreep(g_creepTeam2Ranged, pSpawner, iRangedCreepLevel, uiTeamCreepUpgradeLevel);
 
-            if ((m_uiCreepWaveCount > 0 && (m_uiCreepWaveCount % g_creepSiegeInterval == 0)) || pTeam->GetTeamID() == GetWinningTeam())
+            if (bSiegeWave || pTeam->GetTeamID() == GetWinningTeam())
             {
                 for (uint ui(0); ui < g_creepSiegeCount.GetValue(uiFormationIndex); ++ui)
                     pTeam->SpawnCreep(g_creepTeam2Siege, pSpawner, 1, uiTeamCreepUpgradeLevel);

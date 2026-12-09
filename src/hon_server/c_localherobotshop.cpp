@@ -3,6 +3,7 @@
 // The Lua VM is not required. Purchases, sales and combinations use normal rules.
 #include "game_server_common.h"
 #include "c_gameserver.h"
+#include "c_localherobotprofile.h"
 #include "../hon_shared/c_player.h"
 #include "../hon_shared/i_heroentity.h"
 #include "../hon_shared/i_entityitem.h"
@@ -50,11 +51,42 @@ const SShopGoal s_aHammerstormBuild[] = {
     { _T("mid"), _T("Item_LifeSteal5"), 1 },
     { _T("late"), _T("Item_Pierce"), 1 }
 };
+const SShopGoal s_aMeleeControlBuild[] = {
+    { _T("starting"), _T("Item_RunesOfTheBlight"), 1 },
+    { _T("starting"), _T("Item_IronBuckler"), 1 },
+    { _T("starting"), _T("Item_ManaBattery"), 1 },
+    { _T("lane"), _T("Item_Marchers"), 1 },
+    { _T("lane"), _T("Item_PowerSupply"), 1 },
+    { _T("lane"), _T("Item_Steamboots"), 1 }
+};
+const SShopGoal s_aStrengthGoals[] = {
+    { _T("mid"), _T("Item_Shield2"), 1 },
+    { _T("mid"), _T("Item_LifeSteal5"), 1 },
+    { _T("late"), _T("Item_Pierce"), 1 }
+};
+const SShopGoal s_aAgilityGoals[] = {
+    { _T("mid"), _T("Item_Critical1"), 1 },
+    { _T("mid"), _T("Item_StrengthAgility"), 1 },
+    { _T("late"), _T("Item_Pierce"), 1 }
+};
+const SShopGoal s_aIntelligenceGoals[] = {
+    { _T("mid"), _T("Item_Weapon1"), 1 },
+    { _T("mid"), _T("Item_Silence"), 1 },
+    { _T("late"), _T("Item_Morph"), 1 }
+};
 
 struct SShopBuild
 {
-    const SShopGoal *pGoals;
-    uint uiCount;
+    const SShopGoal *pOpening;
+    uint uiOpeningCount;
+    const SShopGoal *pLate{nullptr};
+    uint uiLateCount{0};
+
+    uint Count() const { return uiOpeningCount + uiLateCount; }
+    const SShopGoal &Goal(uint uiIndex) const
+    {
+        return uiIndex < uiOpeningCount ? pOpening[uiIndex] : pLate[uiIndex - uiOpeningCount];
+    }
 };
 
 SShopBuild ShopBuildFor(IHeroEntity *pHero)
@@ -64,7 +96,16 @@ SShopBuild ShopBuildFor(IHeroEntity *pHero)
         return { s_aPyromancerBuild, sizeof(s_aPyromancerBuild) / sizeof(s_aPyromancerBuild[0]) };
     if (sHero == _T("Hero_Hammerstorm"))
         return { s_aHammerstormBuild, sizeof(s_aHammerstormBuild) / sizeof(s_aHammerstormBuild[0]) };
-    return { nullptr, 0 };
+    if (FindLocalHeroAbilityProfile(sHero) == nullptr)
+        return { nullptr, 0 };
+    const uint uiOpeningCount(sizeof(s_aMeleeControlBuild) / sizeof(s_aMeleeControlBuild[0]));
+    if (sHero == _T("Hero_Legionnaire") || sHero == _T("Hero_Pestilence"))
+        return { s_aMeleeControlBuild, uiOpeningCount };
+    if (pHero->IsAttribute(ATTRIBUTE_STRENGTH))
+        return { s_aMeleeControlBuild, uiOpeningCount, s_aStrengthGoals, sizeof(s_aStrengthGoals) / sizeof(s_aStrengthGoals[0]) };
+    if (pHero->IsAttribute(ATTRIBUTE_AGILITY))
+        return { s_aMeleeControlBuild, uiOpeningCount, s_aAgilityGoals, sizeof(s_aAgilityGoals) / sizeof(s_aAgilityGoals[0]) };
+    return { s_aMeleeControlBuild, uiOpeningCount, s_aIntelligenceGoals, sizeof(s_aIntelligenceGoals) / sizeof(s_aIntelligenceGoals[0]) };
 }
 
 struct SItemPlan
@@ -262,9 +303,9 @@ uint CGameServer::GetLocalHeroBotNextItemCost(IHeroEntity *pHero, const SLocalHe
         return INVALID_INDEX;
     const SShopBuild build(ShopBuildFor(pHero));
     uint uiGoal(bot.uiShopGoal);
-    while (uiGoal < build.uiCount && OwnsGoal(pHero, build.pGoals[uiGoal])) ++uiGoal;
-    if (uiGoal >= build.uiCount) return INVALID_INDEX;
-    const SShopGoal &goal(build.pGoals[uiGoal]);
+    while (uiGoal < build.Count() && OwnsGoal(pHero, build.Goal(uiGoal))) ++uiGoal;
+    if (uiGoal >= build.Count()) return INVALID_INDEX;
+    const SShopGoal &goal(build.Goal(uiGoal));
     set<uint> setUsed;
     uint uiCost(0);
     for (uint ui(0); ui < goal.uiCount; ++ui)
@@ -279,7 +320,7 @@ uint CGameServer::GetLocalHeroBotNextItemCost(IHeroEntity *pHero, const SLocalHe
 bool CGameServer::ShopLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, SLocalHeroBot &bot)
 {
     const SShopBuild build(ShopBuildFor(pHero));
-    if (build.uiCount == 0)
+    if (build.Count() == 0)
     {
         bot.sShopStatus = _T("unsupported_hero");
         return false;
@@ -292,7 +333,7 @@ bool CGameServer::ShopLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, SLocalH
         ++bot.uiPurchases;
         bot.uiGoldSpent += uiGold - pPlayer->GetGold();
         Console << _T("LocalBotShop: client=") << pPlayer->GetClientNumber() << _T(" stage=")
-            << build.pGoals[bot.uiShopGoal].sStage << _T(" bought=") << EntityRegistry.LookupName(unType)
+            << build.Goal(bot.uiShopGoal).sStage << _T(" bought=") << EntityRegistry.LookupName(unType)
             << _T(" cost=") << uiGold - pPlayer->GetGold() << _T(" gold=") << pPlayer->GetGold() << newl;
         return true;
     };
@@ -341,7 +382,7 @@ bool CGameServer::ShopLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, SLocalH
         {
             if (Buy(ushort(bot.uiShopTripItem), unShop, iSlot))
             {
-                const SShopGoal &goal(build.pGoals[bot.uiShopGoal]);
+                const SShopGoal &goal(build.Goal(bot.uiShopGoal));
                 const ushort unNext(NextStorePurchase(pHero, goal, unShop, pPlayer->GetGold()));
                 if (unNext != INVALID_ENT_TYPE)
                 {
@@ -381,23 +422,23 @@ bool CGameServer::ShopLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, SLocalH
     if (!bot.bShopInitialized)
     {
         // Lua DetermineBuyState resumes after the latest already-owned goal.
-        for (uint ui(0); ui < build.uiCount; ++ui)
-            if (OwnsGoal(pHero, build.pGoals[ui]))
+        for (uint ui(0); ui < build.Count(); ++ui)
+            if (OwnsGoal(pHero, build.Goal(ui)))
                 bot.uiShopGoal = ui + 1;
         bot.bShopInitialized = true;
     }
-    while (bot.uiShopGoal < build.uiCount && OwnsGoal(pHero, build.pGoals[bot.uiShopGoal]))
+    while (bot.uiShopGoal < build.Count() && OwnsGoal(pHero, build.Goal(bot.uiShopGoal)))
     {
         Console << _T("LocalBotShop: client=") << pPlayer->GetClientNumber() << _T(" completed=")
-            << build.pGoals[bot.uiShopGoal].sItem << newl;
+            << build.Goal(bot.uiShopGoal).sItem << newl;
         ++bot.uiShopGoal;
     }
-    bot.sShopNext = bot.uiShopGoal < build.uiCount ? build.pGoals[bot.uiShopGoal].sItem : _T("complete");
-    bot.sShopStatus = bot.uiShopGoal < build.uiCount ? _T("no_gold") : _T("complete");
+    bot.sShopNext = bot.uiShopGoal < build.Count() ? build.Goal(bot.uiShopGoal).sItem : _T("complete");
+    bot.sShopStatus = bot.uiShopGoal < build.Count() ? _T("no_gold") : _T("complete");
 
-    if (bot.uiShopGoal < build.uiCount)
+    if (bot.uiShopGoal < build.Count())
     {
-        const SShopGoal &goal(build.pGoals[bot.uiShopGoal]);
+        const SShopGoal &goal(build.Goal(bot.uiShopGoal));
         set<uint> setUsed;
         vector<SItemPlan> vPlans;
         uint uiCost(0);
@@ -592,6 +633,8 @@ bool CGameServer::ShopLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, SLocalH
 
     // Lua sorts usable inventory before leaving base: boots, portal, then the
     // most valuable assembled gear. Never move stash items during lane combat.
+    const bool bEarlySupplies(pHero->GetLevel() <= 8 && (build.uiLateCount > 0 ?
+        bot.uiShopGoal <= build.uiOpeningCount : bot.uiShopGoal < 12));
     for (int iDest(INVENTORY_START_BACKPACK); iDest <= INVENTORY_END_BACKPACK; ++iDest)
     {
         int iBest(iDest);
@@ -599,8 +642,7 @@ bool CGameServer::ShopLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, SLocalH
         {
             IEntityItem *pItem(pHero->GetItem(iSlot));
             if (IS_PROVISIONAL_SLOT(iSlot) || pItem == nullptr || !pItem->BelongsToClient(pPlayer->GetClientNumber())) continue;
-            const bool bEarly(pHero->GetLevel() <= 8 && bot.uiShopGoal < 12);
-            if (ItemPriority(pItem, bEarly) > ItemPriority(pHero->GetItem(iBest), bEarly)) iBest = iSlot;
+            if (ItemPriority(pItem, bEarlySupplies) > ItemPriority(pHero->GetItem(iBest), bEarlySupplies)) iBest = iSlot;
         }
         IEntityItem *pOld(pHero->GetItem(iDest));
         if (iBest != iDest && !(iBest >= INVENTORY_START_STASH && pOld != nullptr && pOld->GetNoStash()))

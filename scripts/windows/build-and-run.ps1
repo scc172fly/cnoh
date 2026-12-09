@@ -1,3 +1,5 @@
+param([switch]$Quick)
+
 $ErrorActionPreference = 'Stop'
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $localRoot = Join-Path $projectRoot '.local'
@@ -18,7 +20,7 @@ try {
     }
     & (Join-Path $PSScriptRoot 'prepare-toolchain.ps1') -ToolRoot $localRoot
     & (Join-Path $PSScriptRoot 'build.ps1')
-    & (Join-Path $PSScriptRoot 'start.ps1') -BotMatch
+    & (Join-Path $PSScriptRoot 'start.ps1') -BotMatch -Quick:$Quick
 } finally {
     if ($transcribing) { Stop-Transcript | Out-Null }
     $lock.Dispose()

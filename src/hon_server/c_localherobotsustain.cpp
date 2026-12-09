@@ -2,6 +2,7 @@
 // behaviorLib.lua HealAtWell and accumulated shopping gold.
 #include "game_server_common.h"
 #include "c_gameserver.h"
+#include "c_localherobotprofile.h"
 #include "../hon_shared/c_player.h"
 #include "../hon_shared/i_heroentity.h"
 #include "../hon_shared/i_entityitem.h"
@@ -63,7 +64,9 @@ bool CGameServer::SustainLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, cons
 {
     const uint uiNow(GetGameTime());
     const tstring &sHero(pHero->GetTypeName());
-    const bool bUsesSupplies(sHero == _T("Hero_Pyromancer") || sHero == _T("Hero_Hammerstorm"));
+    const bool bNewProfile(sHero != _T("Hero_Legionnaire") && sHero != _T("Hero_Pestilence") &&
+        FindLocalHeroAbilityProfile(sHero) != nullptr);
+    const bool bUsesSupplies(bNewProfile || sHero == _T("Hero_Pyromancer") || sHero == _T("Hero_Hammerstorm"));
     const bool bAtHome(pHero->GetStashAccess() && DistanceSq(pHero->GetPosition().xy(), v2Home) < SQR(900.0f));
     const bool bHealthRegen(HasRegen(pHero, _T("State_HealthPotion")) || HasRegen(pHero, _T("State_RunesOfTheBlight")));
     const bool bManaRegen(HasRegen(pHero, _T("State_ManaPotion")));

@@ -21,6 +21,15 @@ The first run needs internet access. The script downloads CMake, Ninja, vcpkg, a
 
 To play Pyromancer against the Hammerstorm bot, run
 `.\Start-Bot-Match.cmd -BotHero Hero_Hammerstorm` from the checkout after building.
+Use `-BotHero Hero_Legionnaire` or `-BotHero Hero_Pestilence` to play Hammerstorm
+against either melee bot.
+Use any of the 85 bundled hero IDs, such as `Hero_DwarfMagi`, to select an opponent.
+Run `.\Start-Bot-Match.cmd -Quick` for a faster 1v1 at normal speed. The mode
+increases income and experience, weakens towers, and grows lane waves sooner
+to aim for a match of about 25 minutes. Win by destroying the enemy base.
+Use `.\Build-Run-cNoH.cmd -Quick` to build before starting the faster match.
+Run `python -X utf8 scripts/validation/validate-bot-roster.py --volume 5` to check the full roster.
+The [local bot guide](docs/development/local-bot.md) covers primary abilities and native tests.
 
 Use `git switch dev` for development and `git switch main` for the main branch in the same checkout. Both branches reuse its `.local` directory.
 
@@ -89,6 +98,7 @@ Run suites sequentially. They launch real game instances with private profiles o
 
 | Suite | Coverage |
 | --- | --- |
+| `roster` | Native primary ability and shared safety checks for all 85 heroes |
 | `danger` | Threat balance, tower approaches, retreat recovery, pursuit limits |
 | `items` | Real item effects, cooldown/mana guards, control chaining, input/camera regression |
 | `sustain` | Tree consumption, potion regeneration, replenishment, fountain trips |

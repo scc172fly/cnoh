@@ -1,6 +1,23 @@
 """Real NoH consumable and fountain-trip integration checks; no UI automation."""
+import argparse
+from hashlib import sha256
 from pathlib import Path
 import json, re, subprocess, time, uuid
+from control_heroes import CORE_ABILITIES
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--shared-hero', metavar='HERO', choices=tuple(name for name in CORE_ABILITIES
+                                                  if name not in ('Legionnaire', 'Pestilence')),
+                    help='run the consumable scenarios with the selected shared-profile hero')
+parser.add_argument('--volume', type=int, default=15, metavar='PERCENT')
+parser.add_argument('--label', help='override the validation report label')
+args = parser.parse_args()
+if not 0 <= args.volume <= 100:
+    parser.error('volume must be between 0 and 100')
+if args.label and not re.fullmatch(r'[a-zA-Z0-9_-]+', args.label):
+    parser.error('label may only contain letters, digits, underscores and hyphens')
+hero = args.shared_hero or 'Pyromancer'
+label = args.label or (f'bot-sustain-{hero.lower()}-runtime' if args.shared_hero else 'bot-sustain-runtime')
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT/'Heroes of Newerth/game/scripts'
@@ -10,7 +27,10 @@ REQUEST = SCRIPTS/'cnoh-bot-sustain-request.cfg'
 TOKEN = 'SUSTAIN_' + uuid.uuid4().hex[:10]
 OUT = ROOT/'.local/logs'
 OUT.mkdir(parents=True,exist_ok=True)
-report = {'reference': 'honteam Community 566be1a8 itemBehaviors.lua / HealAtWell', 'checks': {}, 'cases': {}}
+report = {'reference': 'honteam Community 566be1a8 itemBehaviors.lua / HealAtWell',
+          'hero': hero, 'volume_percent': args.volume,
+          'server_sha256': sha256((SCRIPTS/'server.dll').read_bytes()).hexdigest(),
+          'checks': {}, 'cases': {}}
 current = ''
 
 def read():
@@ -51,7 +71,8 @@ def snap():
         'returns':records(s,'LocalBotSustain: '),'supply_buys':records(s,'LocalBotSupplyBuy: '),
         'inventory':records(s[s.rfind('LocalBot: client=30 '):],'LocalBotInventory: ')}
     report['cases'][current]=value
-    (OUT/('bot-sustain-'+current+'.log')).write_text(s,encoding='utf-8')
+    prefix = f'bot-sustain-{hero.lower()}' if args.shared_hero else 'bot-sustain'
+    (OUT/f'{prefix}-{current}.log').write_text(s,encoding='utf-8')
     return value
 def setup(name,scale=1):
     global current
@@ -69,6 +90,7 @@ def elapsed(ms):
 
 (SCRIPTS/'cnoh-bot-sustain-validation.cfg').write_text(f'''Sleep 4000
 Set sv_localHeroBot true
+Set sv_localHeroBotHero Hero_{hero}
 StartGame practice "BotSustainValidation" "map:caldavar mode:normal teamsize:1 spectators:0 referees:0 cheats:true"
 Set sv_localHeroBotTests true
 LocalBotItemTest 30 log
@@ -85,13 +107,18 @@ Goto poll
 ''')
 REQUEST.write_text('')
 launcher=ROOT/'scripts/windows/start-validation.ps1'
-result=subprocess.run(['powershell.exe','-NoProfile','-File',str(launcher),'-Profile',PROFILE],capture_output=True,text=True)
+result=subprocess.run(['powershell.exe','-NoProfile','-File',str(launcher),'-Profile',PROFILE,
+                       '-VolumePercent',str(args.volume)],capture_output=True,text=True)
 if result.returncode: raise RuntimeError(result.stdout+result.stderr)
 print(result.stdout.strip(),flush=True)
 try:
-    s=wait('normal shop and consumable stock',lambda s:last(s,'LocalBot: client=30 ').get('shop_goal')=='9' and last(s,'LocalBot: client=30 ').get('stash_access')=='0',timeout=180)
+    min_shop_goal = 6 if args.shared_hero else 9
+    s=wait('normal shop and consumable stock',lambda s:
+           int(last(s,'LocalBot: client=30 ').get('shop_goal', 0)) >= min_shop_goal and
+           last(s,'LocalBot: client=30 ').get('stash_access')=='0',timeout=180)
     st=last(s,'LocalBot: client=30 ')
-    check('normal_start_stocks_two_potions',st['supply_purchases']=='2' and st['gold_spent']=='2771')
+    check('normal_start_stocks_two_potions',st['supply_purchases']=='2' and
+          (args.shared_hero is not None or st['gold_spent']=='2771'))
     for name,reason,statekey in [('rune','rune','rune_state'),('rune_last','rune','rune_state'),('health','health_potion','health_state'),('health_last','health_potion','health_state'),('mana','mana_potion','mana_state'),('mana_last','mana_potion','mana_state')]:
         setup(name);e=wait_used(reason);time.sleep(.4);c=snap()
         check(name+'_real_state_and_charge',e['supply_state']=='1' and c['probe'][statekey]=='1' and int(e['charges_before'])>int(e['charges']))
@@ -113,6 +140,10 @@ try:
     for name in ['healthy','health_active','mana_active','threatened','recent_damage','no_tree','stash','zero','well','channel']:
         setup(name);time.sleep(.85);c=snap()
         check('guard_'+name,not c['orders'] and c['state']['runes_used']=='0' and c['state']['health_potions']=='0' and c['state']['mana_potions']=='0')
+    if args.shared_hero:
+        check('no_rejected_supply_casts',all(x.get('success')=='1' for c in report['cases'].values() for x in c['events']))
+        report['passed']=True
+        raise SystemExit(0)
     for name in ['low_gold','expensive_goal','gold_threat','return_cooldown']:
         setup(name);time.sleep(1.2);c=snap()
         check('no_unnecessary_trip_'+name,c['state']['gold_returns']=='0' and c['state']['base_returns']=='0')
@@ -139,7 +170,7 @@ except Exception as exc:
     report['passed']=False;report['error']=str(exc);raise
 finally:
     if current:snap()
-    (OUT/'bot-sustain-runtime-validation.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
-    (OUT/'bot-sustain-runtime-final.log').write_text(read(),encoding='utf-8')
+    (OUT/f'{label}-validation.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+    (OUT/f'{label}-final.log').write_text(read(),encoding='utf-8')
     request('Set host_timeScale 1\nSet sv_localHeroBotTests false\nQuit','quit')
-    print('Report:',OUT/'bot-sustain-runtime-validation.json',flush=True)
+    print('Report:',OUT/f'{label}-validation.json',flush=True)

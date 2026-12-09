@@ -20,6 +20,11 @@ cNoH 是在 NoH 基础上继续维护的开发工程，包含本地英雄机器�
 | `Start-cNoH.cmd` | 使用上次编译结果打开主菜单 |
 
 编译后，在项目目录运行 `.\Start-Bot-Match.cmd -BotHero Hero_Hammerstorm`，即可操控火女对战锤子机器人。
+也可以传入 `-BotHero Hero_Legionnaire` 或 `-BotHero Hero_Pestilence`，用锤子对战军团战士或瘟疫虫王机器人。
+游戏内置的 85 位英雄均可作为本地 1v1 对手，可按英雄 ID 选择，例如 `-BotHero Hero_DwarfMagi`。
+运行 `.\Start-Bot-Match.cmd -Quick` 可按正常 1 倍速打快节奏 1v1，节奏目标约 25 分钟。短局加快金币和经验积累，降低防御塔的防守强度，让兵线更早成长、攻城兵更频繁地出现。击破对方水晶即获胜。
+也可以运行 `.\Build-Run-cNoH.cmd -Quick`，一键构建后启动快节奏 1v1。
+开发时可运行 `python -X utf8 scripts/validation/validate-bot-roster.py --volume 5` 做全英雄基础回归。
 
 在同一个工程目录里用 `git switch dev` 切到开发分支，用 `git switch main` 切回主分支。两个分支共用该目录内的 `.local`。
 
@@ -86,6 +91,7 @@ python -X utf8 scripts/validation/validate-bot-shop.py
 
 | 验证套件 | 覆盖范围 |
 | --- | --- |
+| `roster` | 85 位英雄的原生主技能效果和共用安全行为 |
 | `danger` | 威胁判断、接近防御塔、撤退恢复与追击限制 |
 | `items` | 装备实际效果、冷却与魔法限制、控制衔接、鼠标和镜头回归 |
 | `sustain` | 树木消耗、药水恢复、补充药水与回泉水 |

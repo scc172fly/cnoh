@@ -300,6 +300,9 @@ private:
         bool        bRetreating;
         bool        bThreatRetreating;
         uint        uiThreatHoldUntil;
+        uint        uiLaneReentryUntil;
+        uint        uiLanePressureUID;
+        uint        uiSiegeReenterTime;
         uint        uiThreatRetreats;
         uint        uiThreatRecoveries;
         uint        uiTowerAvoids;
@@ -319,6 +322,7 @@ private:
         CVec2f      v2ThreatGoal;
         tstring     sThreatReason;
         vector<pair<uint, float> > vThreatDamage;
+        map<uint, uint> mapPetRetreatTowerUIDs;
         uivector    vDangerTestEntities;
         uint        uiDangerTestTowerUID;
         CVec2f      v2Waypoint;
@@ -342,7 +346,8 @@ private:
             uiPurchases(0), uiGoldSpent(0), uiSales(0), uiShopStoreUID(INVALID_INDEX),
             uiShopTripItem(INVALID_ENT_TYPE), uiShopTripEnd(0), bShopReturning(false), bShopInitialized(false),
             sShopStatus(_T("waiting")), sShopNext(_T("none")), bWasAlive(false), bRetreating(false),
-            bThreatRetreating(false), uiThreatHoldUntil(0), uiThreatRetreats(0), uiThreatRecoveries(0),
+            bThreatRetreating(false), uiThreatHoldUntil(0), uiLaneReentryUntil(0),
+            uiLanePressureUID(INVALID_INDEX), uiSiegeReenterTime(0), uiThreatRetreats(0), uiThreatRecoveries(0),
             uiTowerAvoids(0), uiChaseBreaks(0), uiThreatEnemies(0), uiThreatCreeps(0), uiThreatProjectiles(0),
             fThreatRatio(0.0f), fThreatDamage(0.0f), fThreatLastHealth(0.0f), fThreatLastMaxHealth(0.0f),
             uiChaseTargetUID(INVALID_INDEX), uiChaseStart(INVALID_TIME), uiBlockedTargetUID(INVALID_INDEX),
@@ -363,8 +368,15 @@ private:
     uint        GetLocalHeroBotNextItemCost(IHeroEntity *pHero, const SLocalHeroBot &bot);
     void        UpdateLocalHeroBotDanger(IHeroEntity *pHero, const CVec2f &v2Home, SLocalHeroBot &bot);
     bool        LocalHeroBotTowerCovered(IHeroEntity *pHero, IUnitEntity *pTower, const CVec2f &v2Position);
-    bool        LocalHeroBotTowerSafe(IHeroEntity *pHero, const CVec2f &v2Position, bool bHeroAttack);
-    CVec2f      LocalHeroBotSafeAdvance(IHeroEntity *pHero, const CVec2f &v2Goal, bool &bAdjusted, bool bHeroAttack = false);
+    IUnitEntity *FindLocalHeroBotTowerSupport(IHeroEntity *pHero, IUnitEntity *pTower, IEntityAbility *pAbility,
+        const TCHAR *sShieldState);
+    IUnitEntity *FindLocalHeroBotPetTowerThreat(IUnitEntity *pPet);
+    bool        LocalHeroBotCanLand(IHeroEntity *pHero, const CVec2f &v2Land);
+    bool        FindLocalHeroBotEscapeLanding(IHeroEntity *pHero, IEntityAbility *pAbility, IUnitEntity *pEnemy,
+        const CVec2f &v2Goal, const CVec2f &v2Home, const SLocalHeroBot &bot, CVec2f &v2Land);
+    bool        LocalHeroBotTowerSafe(IHeroEntity *pHero, const CVec2f &v2Position, bool bHeroAttack, float fExtraRange = 0.0f);
+    CVec2f      LocalHeroBotSafeAdvance(IHeroEntity *pHero, const CVec2f &v2Goal, bool &bAdjusted,
+                    bool bHeroAttack, const SLocalHeroBot &bot);
     bool        CanLocalHeroBotEngage(IHeroEntity *pHero, IUnitEntity *pTarget, const SLocalHeroBot &bot);
 
     void        StartPause(CPlayer *pPlayer);

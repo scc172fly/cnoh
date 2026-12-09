@@ -26,8 +26,11 @@ bool CGameServer::SetupLocalHeroBotSustainTest(int iClientNumber, const tstring 
         return true;
     }
     const tstring sCases(_T(" health health_last mana mana_last rune rune_last healthy health_active mana_active threatened recent_damage no_tree stash zero well channel health_return mana_return gold_return low_gold expensive_goal gold_threat return_cooldown refill refill_existing refill_no_gold refill_full "));
-    if (sCases.find(SPACE + sScenario + SPACE) == tstring::npos || !SetupLocalHeroBotItemTest(iClientNumber, _T("hex"))) return false;
     CPlayer *pPlayer(GetPlayer(iClientNumber));
+    if (pPlayer == nullptr || pPlayer->GetHero() == nullptr || sCases.find(SPACE + sScenario + SPACE) == tstring::npos)
+        return false;
+    const bool bPyromancer(pPlayer->GetHero()->GetTypeName() == _T("Hero_Pyromancer"));
+    if (!SetupLocalHeroBotItemTest(iClientNumber, bPyromancer ? _T("hex") : _T("reset"))) return false;
     IHeroEntity *pHero(pPlayer->GetHero());
     IHeroEntity *pTarget(GetPlayer(0)->GetHero());
     SLocalHeroBot &bot(m_mapLocalHeroBots[iClientNumber]);

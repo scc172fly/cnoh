@@ -1,6 +1,8 @@
 """Run real NoH shopping integration checks through native CFG commands/logs."""
 from pathlib import Path
+import argparse
 import collections
+from hashlib import sha256
 import json
 import re
 import subprocess
@@ -15,7 +17,26 @@ OUT.mkdir(parents=True,exist_ok=True)
 REQUEST = SCRIPTS / 'cnoh-bot-shop-request.cfg'
 TOKEN = uuid.uuid4().hex[:10]
 PREFIX = 'SHOP_TEST_' + TOKEN
-report = {'source': 'honteam/bots Community 566be1a8', 'checks': {}, 'snapshots': {}}
+ROSTER_ITEMS = {
+    'Electrician': {'Item_Shield2', 'Item_LifeSteal5', 'Item_Pierce'},
+    'Chronos': {'Item_Critical1', 'Item_StrengthAgility', 'Item_Pierce'},
+    'Defiler': {'Item_Weapon1', 'Item_Silence', 'Item_Morph'},
+}
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--roster-hero', metavar='HERO', choices=tuple(ROSTER_ITEMS),
+                    help='validate the mid- and late-game purchases of a representative roster hero')
+parser.add_argument('--volume', type=int, default=15, metavar='PERCENT')
+parser.add_argument('--label')
+args = parser.parse_args()
+if not 0 <= args.volume <= 100:
+    parser.error('volume must be between 0 and 100')
+if args.label and not re.fullmatch(r'[a-zA-Z0-9_-]+', args.label):
+    parser.error('label may only contain letters, digits, underscores and hyphens')
+hero = args.roster_hero or 'Pyromancer'
+label = args.label or (f'bot-shop-{hero.lower()}-runtime' if args.roster_hero else 'bot-shop-runtime')
+report = {'source': 'honteam/bots Community 566be1a8', 'hero': hero,
+          'volume_percent': args.volume, 'server_sha256': sha256((SCRIPTS/'server.dll').read_bytes()).hexdigest(),
+          'checks': {}, 'snapshots': {}}
 
 def read_log():
     if not LOG.exists():
@@ -69,13 +90,43 @@ def check(name, value):
 def save(name, text):
     state, items = latest(text)
     report['snapshots'][name] = {'state': state, 'items': items}
-    (OUT / ('bot-shop-' + name + '.log')).write_text(text, encoding='utf-8')
+    prefix = f'bot-shop-{hero.lower()}' if args.roster_hero else 'bot-shop'
+    (OUT / f'{prefix}-{name}.log').write_text(text, encoding='utf-8')
     return state, items
+
+
+def run_roster_shop_checks():
+    text = wait_for('leave the fountain after assembling lane items',
+        lambda t: latest(t)[0].get('hero') == f'Hero_{hero}' and
+        int(latest(t)[0].get('shop_goal', 0)) >= 6 and latest(t)[0].get('stash_access') == '0')
+    initial, items = save('initial', text)
+    lane_items = {'Item_Steamboots', 'Item_PowerSupply'}
+    check('lane_upgrades_assembled', lane_items <= {item['item'] for item in items if item['recipe'] == '0'})
+    request('GiveGold 30 40000\nLocalBotStatus', 'fund')
+    wait_for('fund the next equipment purchase while the hero is away', lambda t: PREFIX+'_fund' in t)
+    time.sleep(3)
+    funded, _ = save('funded-away', read_log())
+    check('cannot_buy_equipment_from_the_lane',
+          funded['purchases'] == initial['purchases'] and int(funded['gold']) > 40000 and
+          funded['stash_access'] == '0')
+    request('Set host_timeScale 3', 'equipment_return')
+    text = wait_for('return, buy the full build and go back to the lane',
+        lambda t: int(latest(t)[0].get('shop_goal', 0)) == 9 and latest(t)[0].get('stash_access') == '0',
+        timeout=240)
+    final, items = save('complete', text)
+    carried = {item['item'] for item in items if int(item['slot']) <= 33 and item['recipe'] == '0'}
+    expected = lane_items | ROSTER_ITEMS[hero]
+    if hero == 'Defiler':
+        expected.remove('Item_Weapon1')
+    check('equips_the_role_build', expected <= carried)
+    check('spent_gold_through_normal_shops', int(final['gold_spent']) > int(initial['gold_spent']) + 3000 and
+          int(final['gold_returns']) > 0)
 
 cfg = SCRIPTS / 'cnoh-bot-shop-validation.cfg'
 cfg.write_text(f'''Sleep 4000
 Echo {PREFIX}_SESSION
 Set sv_localHeroBot true
+Set sv_localHeroBotHero Hero_{hero}
 StartGame practice "LocalBotShopValidation" "map:caldavar mode:normal teamsize:1 spectators:0 referees:0 cheats:true"
 Set sv_localHeroBotTests true
 LocalBotItemTest 30 log
@@ -92,11 +143,17 @@ Sleep 750
 Goto poll
 ''', encoding='utf-8')
 REQUEST.write_text('')
-result = subprocess.run(['powershell.exe', '-NoProfile', '-File', str(ROOT/'scripts/windows/start-validation.ps1'), '-Profile', 'cnoh-bot-shop-validation'], capture_output=True, text=True)
+result = subprocess.run(['powershell.exe', '-NoProfile', '-File', str(ROOT/'scripts/windows/start-validation.ps1'),
+                         '-Profile', 'cnoh-bot-shop-validation', '-VolumePercent', str(args.volume)],
+                        capture_output=True, text=True)
 if result.returncode:
     raise RuntimeError(result.stdout + result.stderr)
 print(result.stdout.strip(), flush=True)
 try:
+    if args.roster_hero:
+        run_roster_shop_checks()
+        report['passed'] = True
+        raise SystemExit(0)
     text = wait_for('starting and lane purchases, then leave base without enough gold',
         lambda t: latest(t)[0].get('shop_goal') == '9' and latest(t)[0].get('stash_access') == '0',
         timeout=360)
@@ -156,7 +213,7 @@ except Exception as exc:
     report['error'] = str(exc)
     raise
 finally:
-    (OUT/'bot-shop-runtime-validation.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-    (OUT/'bot-shop-runtime-final.log').write_text(read_log(), encoding='utf-8')
+    (OUT/f'{label}-validation.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+    (OUT/f'{label}-final.log').write_text(read_log(), encoding='utf-8')
     request('Set host_timeScale 1\nQuit', 'quit')
-    print('Report:', OUT/'bot-shop-runtime-validation.json', flush=True)
+    print('Report:', OUT/f'{label}-validation.json', flush=True)
