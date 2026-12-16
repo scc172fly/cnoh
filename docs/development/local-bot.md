@@ -300,6 +300,114 @@ the heroes move through the lane, recover, and pressure objectives over time.
 
 ## Full-match validation
 
+`Start-Bot-Match.cmd -FiveVsFive` starts a local five-player-per-side practice
+match on Caldavar with preset lineups. You control the first team's mid hero. The
+other nine slots use the local bot controller and their assigned lane routes.
+Use `Build-Run-cNoH.cmd -FiveVsFive` to build before launching.
+
+Both launchers accept `-Lineup` after `-FiveVsFive`. The match validator uses
+`--five-v-five --lineup NAME` and checks each hero's team and assigned lane.
+Add `--reverse-lineup` to the validator to run one return leg with the teams
+exchanged. The mid and side-lane assignments travel with each roster. Give
+each leg a distinct `--label` and use the same time scale for both legs.
+Each side lists mid, the top pair, then the bottom pair.
+
+| Preset | Legion | Hellbourne |
+| --- | --- | --- |
+| balanced (default) | Hammerstorm / Jereziah Arachna / Legionnaire Shaman | Pyromancer / Behemoth Voodoo / Pestilence WitchSlayer |
+| melee | Deadwood / Rampage Andromeda / Predator Armadon | Magmar / Kraken Frosty / Electrician Chronos |
+| ranged | Chipper / Behemoth Valkyrie / Engineer PollywogPriest | Soulstealer / Pestilence WitchSlayer / ForsakenArcher Voodoo |
+| summons | Defiler / Jereziah Ophelia / Legionnaire Tempest | Pyromancer / WolfMan Hellbringer / Zephyr Yogi |
+
+After the opening, an available bot can briefly rotate to another lane when
+visible enemies keep pressuring an ally and the route is short and safe. One bot
+responds to a contact. It returns toward its departure point when contact ends,
+its own safety requires a retreat, or its support window expires.
+If the helper reaches its stash or spends 35 seconds trying to return, it
+resumes normal lane navigation. The report records this as a cancelled
+return, separate from reaching the original departure point.
+
+Nearby allies favor a visible hero that teammates are already attacking.
+If several targets qualify, bots favor the one with more attackers, then the
+one with less remaining health. Existing pursuit and tower limits still apply.
+A bot can fall back with an ally retreating under hero pressure when its own
+position is also contested. Cross-lane support keeps its separate return route.
+When nearby enemy heroes are gone, a healthy bot can join an ally attacking a
+tower under creep cover. Losing that cover cancels the tower attack order, and
+the existing tower-danger policy handles the retreat.
+When cover returns, a bot leaving tower avoidance can join a teammate's attack
+without waiting for the usual order interval if it has no attack in progress.
+Bots near a friendly tower prioritize enemy creeps attacking it when hero
+pressure is low. Siege creeps get the highest defensive priority.
+
+After the first enemy high-ground tower falls, the team uses that breach
+for subsequent advances, including trips back from the fountain. A surviving
+tower can force a detour. Helpers may take short fights along the route.
+Nearby defenders can return to protect their own base.
+
+With at most one base tower left, healthy attackers within 2300 units of
+the enemy crystal defer new equipment trips. With both towers down, a bot
+that can safely attack the crystal can keep firing without a creep wave
+or a team withdrawal order interrupting it. Personal danger, health and
+mana checks still apply.
+
+To compare the endgame, record the winning team's first high-ground tower
+kill, second base tower kill and crystal kill from each game log. Compare
+both intervals separately. Console entries named `LocalBotRally` mark the
+chosen lane. `LocalBotBase` entries with `action=finish` record attack orders.
+Use game damage records to confirm that attacks landed.
+
+The ranged lineup can finish a full match without a qualifying cross-lane
+support trip. The support checks still fail if no helper reaches live combat
+and returns. Review the support events alongside the crystal result.
+
+The native 5v5 validation controls both teams and verifies ten distinct heroes,
+the opening lane assignments, lane farming, building damage and the native
+result at crystal destruction.
+
+```powershell
+python -X utf8 scripts/validation/validate-bot-match.py --five-v-five --check-support --check-teamfight --check-siege --check-defense --scale 4 --minutes 115 --volume 5 --label bot-match-five-v-five
+```
+
+Bots choose support trips by navigable path length. They can leave immediately
+on a short route when both heroes are already attacking each other, or when an
+enemy attacks an ally who is outnumbered or at 82% health or lower. Bots prefer
+the attacker over closer bystanders. They first look for a safe approach point
+700 units from the enemy and within 1,000 units of the ally. They discount
+the final stretch inside both arrival radii (1,050 units from the enemy and
+1,250 from the ally). For approaches longer than five seconds, an
+enemy must be attacking the ally and the same ally must qualify for two seconds.
+The ally must be exchanging attacks or facing at least two nearby enemies.
+Bots skip approaches requiring seven or more seconds of movement.
+These departures are logged as `sustained_pressure`. While traveling, bots can
+move the rally with the ally or switch to another visible enemy fighting that
+ally. They turn back if tower coverage blocks the route or the fight ends.
+
+On arrival, the helper prioritizes the visible enemy involved in the fight
+over farming within the 1,050-unit arrival radius. Shared focus, retreat and
+tower safety checks still apply.
+While approaching the support target, bots check spell range on each decision
+tick, respecting existing cast locks and attack windups.
+
+The support report records departures, rally updates, contact switches,
+arrivals, cancelled attempts and returns. For completed assists,
+`assist_hero_damage` measures the helper's total hero damage increase from
+arrival until the return order or death. It includes damage to any hero
+and can include delayed hits. Older logs omit this field.
+The additional checks require one cross-lane arrival within 15 game seconds of
+departure and a return within 35 seconds of the bot starting back.
+The teamfight checks pair issued orders with later samples of shared targets
+and movement toward the withdrawal point.
+The siege checks look for two allied bots targeting and damaging the same tower,
+including a push shortly after hero contact, and verify that a bot stops
+targeting the tower and clears its range when creep cover is lost.
+The defense checks confirm the bot's creep target through a status sample or
+an observed native attack target within 4.5 seconds of the order. The latter
+records `lock_ms` on the next decision tick that observes the target.
+The checks match nearby deaths in
+the native kill log. An allied tower or creep can finish the siege creep.
+The report also records when the defending bot lands the last hit.
+
 After building, run the match validator from the repository root.
 
 ```powershell

@@ -28,6 +28,11 @@ Run `.\Start-Bot-Match.cmd -Quick` for a faster 1v1 at normal speed. The mode
 increases income and experience, weakens towers, and grows lane waves sooner
 to aim for a match of about 25 minutes. Win by destroying the enemy base.
 Use `.\Build-Run-cNoH.cmd -Quick` to build before starting the faster match.
+Run `.\Start-Bot-Match.cmd -FiveVsFive` for a local practice match on Caldavar.
+By default you play Hammerstorm with four allies against five bots. The opening assigns
+two heroes to each side lane and one to mid on both teams.
+Use `-FiveVsFive -Lineup melee` for Deadwood, `-Lineup ranged` for Chipper or
+`-Lineup summons` for Defiler. Both launchers accept these 5v5 presets.
 Run `python -X utf8 scripts/validation/validate-bot-roster.py --volume 5` to check the full roster.
 The [local bot guide](docs/development/local-bot.md) covers primary abilities and native tests.
 
@@ -63,8 +68,11 @@ The engine's internal NoH target and game identifiers remain unchanged. The curr
 
 The bot controller runs in native C++, with policies adapted from [honteam's Lua bot scripts](https://github.com/honteam/Heroes-of-Newerth-Bots/tree/566be1a8bcf9458c68ccae7e07380392ba948ed5/bots). Detailed behavior and developer fixture commands are documented in [local bot notes](docs/development/local-bot.md).
 
-Pyromancer and Hammerstorm each have a skill and shopping policy. Coordinated
-5v5 play is still future work. The controller runs in local/practice games and
+Pyromancer and Hammerstorm each have a skill and shopping policy. Local 5v5
+bots can rotate, focus targets, withdraw together and help push or defend towers.
+After breaking a high-ground tower they regroup along that lane, respond to
+base attacks and prioritize the exposed crystal when safe.
+The controller runs in local/practice games and
 is inactive during replay playback.
 
 ## Controls

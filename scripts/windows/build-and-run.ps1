@@ -1,4 +1,9 @@
-param([switch]$Quick)
+param(
+    [switch]$Quick,
+    [switch]$FiveVsFive,
+    [ValidateSet('balanced', 'melee', 'ranged', 'summons')]
+    [string]$Lineup = 'balanced'
+)
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
@@ -20,7 +25,7 @@ try {
     }
     & (Join-Path $PSScriptRoot 'prepare-toolchain.ps1') -ToolRoot $localRoot
     & (Join-Path $PSScriptRoot 'build.ps1')
-    & (Join-Path $PSScriptRoot 'start.ps1') -BotMatch -Quick:$Quick
+    & (Join-Path $PSScriptRoot 'start.ps1') -BotMatch -Quick:$Quick -FiveVsFive:$FiveVsFive -Lineup $Lineup
 } finally {
     if ($transcribing) { Stop-Transcript | Out-Null }
     $lock.Dispose()

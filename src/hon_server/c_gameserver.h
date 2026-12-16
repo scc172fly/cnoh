@@ -233,6 +233,8 @@ private:
 
     CPlayer*    TryAddClient(CClientConnection *pClientConnection);
 
+    enum class ELocalBotSupport { None, Traveling, Assisting, Returning };
+
     struct SLocalHeroBot
     {
         uint        uiPlayerUID;
@@ -301,6 +303,8 @@ private:
         bool        bThreatRetreating;
         uint        uiThreatHoldUntil;
         uint        uiLaneReentryUntil;
+        uint        uiRootDodgeUntil{0};
+        uint        uiPushLane{0};
         uint        uiLanePressureUID;
         uint        uiSiegeReenterTime;
         uint        uiThreatRetreats;
@@ -327,6 +331,24 @@ private:
         uint        uiDangerTestTowerUID;
         CVec2f      v2Waypoint;
         CVec2f      v2LastGoal;
+        ELocalBotSupport eSupport{ELocalBotSupport::None};
+        uint        uiSupportAllyUID{INVALID_INDEX};
+        uint        uiSupportEnemyUID{INVALID_INDEX};
+        uint        uiSupportDeadline{0};
+        uint        uiSupportLastContact{0};
+        uint        uiPendingDefenseUID{INVALID_INDEX};
+        uint        uiSupportCandidateUID{INVALID_INDEX};
+        uint        uiSupportCandidateSince{0};
+        uint        uiNextSupport{0};
+        uint        uiSupportLane{0};
+        CVec2f      v2SupportRally{V2_ZERO};
+        CVec2f      v2SupportReturn{V2_ZERO};
+        uint        uiTeamWithdrawUntil{0};
+        uint        uiNextTeamWithdraw{0};
+        int         iTeamWithdrawAlly{-1};
+        CVec2f      v2TeamWithdrawGoal{V2_ZERO};
+        uint        uiTeamSiegeTowerUID{INVALID_INDEX};
+        uint        uiLastTeamContact{INVALID_TIME};
 
         SLocalHeroBot() :
             uiPlayerUID(INVALID_INDEX), uiHeroUID(INVALID_INDEX),
@@ -355,8 +377,26 @@ private:
             uiDangerTestTowerUID(INVALID_INDEX),
             v2Waypoint(V2_ZERO), v2LastGoal(V2_ZERO) {}
     };
+    struct SLocalBotPush
+    {
+        uint towers[3]{INVALID_INDEX, INVALID_INDEX, INVALID_INDEX};
+        CVec2f gates[3]{};
+        uint lane{0};
+        uint nextCheck{0};
+    };
+    map<uint, SLocalBotPush> m_mapLocalBotPush;
+    void UpdateLocalBotPush(uint uiTeam);
     map<int, SLocalHeroBot> m_mapLocalHeroBots;
     bool        IsLocalHeroBotGame() const;
+    bool        IsLocalFiveVsFiveBotGame() const;
+    uint        GetLocalHeroBotLane(const CPlayer *pPlayer) const;
+    void        LogLocalHeroBotSupport(const CPlayer *pPlayer, const SLocalHeroBot &bot, const TCHAR *sEvent,
+                    const TCHAR *sReason = _T("none")) const;
+    bool        UpdateLocalHeroBotSupport(IHeroEntity *pHero, CPlayer *pPlayer, SLocalHeroBot &bot,
+                    const CVec2f &v2Home, CVec2f &v2Goal);
+    IUnitEntity *FindLocalHeroBotTeamFocus(IHeroEntity *pHero, const SLocalHeroBot &bot, int &iAlly);
+    int         FindLocalHeroBotSiegeAlly(IHeroEntity *pHero, IUnitEntity *pTower);
+    bool        UpdateLocalHeroBotTeamWithdraw(IHeroEntity *pHero, SLocalHeroBot &bot, const CVec2f &v2Home);
     void        UpdateLocalHeroBots();
     void        ThinkLocalHeroBots();
     bool        ShopLocalHeroBot(CPlayer *pPlayer, IHeroEntity *pHero, SLocalHeroBot &bot);

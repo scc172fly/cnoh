@@ -49,10 +49,18 @@ PET_DEATH = re.compile(rf'^KILL\b.*\btarget:"{PET_ENTITY}".*\bowner:(\d+)\b')
 TOWER_ATTACKER = re.compile(r'\battacker:"Building_\w+Tower"')
 THREAT_EVENT = re.compile(r"^LocalBotDanger: client=(\d+) (?:retreat=(\w+)|resumed_lane)\b")
 MOBILITY_ESCAPE_ORDER = re.compile(r"^LocalBotDanger: client=(\d+) mobility_escape time=\d+\b")
+SUPPORT_EVENT = re.compile(
+    r"^LocalBotSupport: client=(\d+) team=([12]) event=(\w+) from=([123]) to=([123]) time=(\d+)"
+    r"(?: reason=(\w+))?(?: hero_damage=(\d+(?:\.\d+)?))?$"
+)
 EVENT_TIME = re.compile(r"\btime=(\d+)$")
 ASSEMBLED_ITEM = re.compile(r'^ITEM_ASSEMBLE\b.*\bplayer:(\d+)\b.*\bitem:"([^"]+)"')
 LANE_CREEP_KILL = re.compile(r'^KILL time:(\d+)\b.*\bplayer:(\d+)\b.*'
                             r'\btarget:"Creep_(?:Legion|Hellbourne)(?:Melee|Ranged|Siege)"')
+DEFENSE_CREEP_KILL = re.compile(
+    r'^KILL time:(\d+) x:(-?\d+) y:(-?\d+) z:-?\d+ (?:player:(\d+) )?team:([12]) '
+    r'target:"(Creep_(?:Legion|Hellbourne)(?:Melee|Ranged|Siege))"'
+)
 BASE_RETURN_STALL_FIELD = "longest_active_base_return_stall_seconds"
 COMPARE_FIELDS = ("creep_kills", "deaths", "hero_damage", "building_damage", "tower_damage",
                   "pet_tower_damage", "pet_deaths", "pet_deaths_to_towers",
@@ -62,6 +70,16 @@ COMPARE_FIELDS = ("creep_kills", "deaths", "hero_damage", "building_damage", "to
 RATE_FIELDS = ("creep_kills", "tower_damage", "hero_retreats", "base_returns", "mana_returns")
 HEROES = {name.lower(): name for name in (*DEDICATED_HEROES, *CORE_ABILITIES)}
 ACTIVE = 6
+LINEUPS = {
+    "balanced": ("Hammerstorm Jereziah Arachna Legionnaire Shaman",
+                 "Pyromancer Behemoth Voodoo Pestilence WitchSlayer"),
+    "melee": ("Deadwood Rampage Andromeda Predator Armadon",
+              "Magmar Kraken Frosty Electrician Chronos"),
+    "ranged": ("Chipper Behemoth Valkyrie Engineer PollywogPriest",
+               "Soulstealer Pestilence WitchSlayer ForsakenArcher Voodoo"),
+    "summons": ("Defiler Jereziah Ophelia Legionnaire Tempest",
+                "Pyromancer WolfMan Hellbringer Zephyr Yogi"),
+}
 ENDED = 7
 QUICK_TARGET_MS = 30 * 60000
 MATCH_START_TIMEOUT_SECONDS = 12 * 60
@@ -115,7 +133,14 @@ def secret_shop_purchases(console):
             purchases.add(line.split(" bought=", 1)[1].split(" ", 1)[0])
 
 
+def lineup_sides(args):
+    sides = LINEUPS[args.lineup]
+    return sides[::-1] if args.reverse_lineup else sides
+
+
 def player_hero_key(args):
+    if args.five_v_five:
+        return lineup_sides(args)[0].split()[0].lower()
     return args.player_hero or ("hammerstorm" if args.bot_hero == "pyromancer" else "pyromancer")
 
 
@@ -168,6 +193,147 @@ def first_ten_minute_creep_kills(events):
         if event and int(event[1]) <= 600000:
             counts[event[2]] += 1
     return counts
+
+
+def support_rotations(console, start_marker):
+    marker = start_marker.search(console)
+    active = {}
+    rotations = []
+    for line in console[marker.end():].splitlines() if marker else ():
+        event = SUPPORT_EVENT.match(line)
+        if not event:
+            continue
+        client, team, action, home, destination, stamp, reason, damage = event.groups()
+        if action == "start":
+            rotation = {"client": int(client), "team": int(team), "home_lane": int(home),
+                        "support_lane": int(destination), "start_ms": int(stamp)}
+            if reason and reason != "none":
+                rotation["start_reason"] = reason
+            active[client] = rotation
+            rotations.append(rotation)
+        elif client in active and action in ("reroute", "retarget"):
+            key = "rally_updates" if action == "reroute" else "contact_switches"
+            active[client][key] = active[client].get(key, 0) + 1
+        elif client in active:
+            active[client][f"{action}_ms"] = int(stamp)
+            trip = active[client]
+            if damage is not None and action == "arrive":
+                trip["arrival_hero_damage"] = float(damage)
+            if damage is not None and action in ("return", "death") and "arrival_hero_damage" in trip:
+                trip.setdefault("assist_hero_damage", float(damage) - trip["arrival_hero_damage"])
+            if reason and reason != "none":
+                active[client][f"{action}_reason"] = reason
+            if action in ("back", "death", "cancel"):
+                active.pop(client)
+    return rotations
+
+
+def team_fight_events(console, start_marker, samples):
+    marker = start_marker.search(console)
+    orders = []
+    for line in console[marker.end():].splitlines() if marker else ():
+        if not line.startswith("LocalBotTeamFight: "):
+            continue
+        event = dict(FIELD.findall(line))
+        client, ally = event["client"], event["ally"]
+        timestamp = int(event["time"])
+        nearby = (s["players"] for s in samples if s["phase"] == ACTIVE and
+                  timestamp <= s["time"] <= timestamp + 4500)
+        if event["event"] == "focus":
+            event["confirmed"] = any(
+                players.get(client, {}).get("combat_target") == event["target"] and
+                players.get(ally, {}).get("combat_target") == event["target"]
+                for players in nearby
+            )
+        else:
+            origin = tuple(map(float, event["origin"].split()))
+            goal = tuple(map(float, event["goal"].split()))
+            event["confirmed"] = any(
+                client in players and
+                dist(tuple(map(float, players[client]["pos"].split()[:2])), goal) <= dist(origin, goal) - 150
+                for players in nearby
+            )
+        orders.append(event)
+    return orders
+
+
+def team_siege_events(console, start_marker, samples):
+    marker = start_marker.search(console)
+    active = [s for s in samples if s["phase"] == ACTIVE]
+    events = []
+    for line in console[marker.end():].splitlines() if marker else ():
+        if not line.startswith("LocalBotTeamSiege: "):
+            continue
+        event = dict(FIELD.findall(line))
+        client, tower = event["client"], event["tower"]
+        timestamp = int(event["time"])
+        nearby = [s["players"] for s in active if timestamp <= s["time"] <= timestamp + 6500]
+        if event["event"] == "join":
+            ally = event["ally"]
+            baseline = next((s["players"] for s in reversed(active) if s["time"] < timestamp), {})
+            shared = [players for players in nearby if all(
+                players.get(player, {}).get("tower_target") == tower for player in (client, ally))]
+            event["confirmed"] = any(all(
+                player in baseline and float(players[player]["building_damage"]) > float(baseline[player]["building_damage"])
+                for player in (client, ally)
+            ) for players in shared)
+        else:
+            center = tuple(map(float, event["center"].split()))
+            origin = tuple(map(float, event["pos"].split()))
+            safe_distance = float(event["range"])
+            event["started_in_range"] = dist(origin, center) < safe_distance
+            event["confirmed"] = any(
+                client in players and players[client].get("tower_target") != tower and
+                dist(tuple(map(float, players[client]["pos"].split()[:2])), center) >= safe_distance
+                for players in nearby
+            )
+        events.append(event)
+    return events
+
+
+def team_defense_events(console, start_marker, samples, game_events):
+    marker = start_marker.search(console)
+    teams = {client: row["team"] for sample in samples for client, row in sample["players"].items()}
+    defenses = []
+    pending = {}
+    for line in console[marker.end():].splitlines() if marker else ():
+        if line.startswith("LocalBotDefenseLock: "):
+            lock = dict(FIELD.findall(line))
+            order = pending.get(lock["client"])
+            if order and order["target"] == lock["target"] and 0 <= int(lock["time"]) - int(order["time"]) <= 4500:
+                order["lock_ms"] = int(lock["time"])
+                order["target_confirmed"] = True
+            continue
+        if not line.startswith("LocalBotTeamDefense: "):
+            continue
+        event = dict(FIELD.findall(line))
+        client = event["client"]
+        timestamp = int(event["time"])
+        event["target_confirmed"] = any(
+            s["phase"] == ACTIVE and timestamp <= s["time"] <= timestamp + 4500 and
+            s["players"].get(client, {}).get("creep_target") == event["target"] for s in samples
+        )
+        event["creep_killed_near_tower"] = False
+        event["team_cleared_creep"] = False
+        defenses.append(event)
+        pending[client] = event
+    for line in game_events:
+        kill = DEFENSE_CREEP_KILL.match(line)
+        if not kill:
+            continue
+        stamp, x, y, client, team, creep = kill.groups()
+        # The kill log lacks a target entity ID. Attribute each kill once to
+        # a nearby order from the same team, preferring the killer's own order.
+        candidates = (e for e in reversed(defenses)
+                      if teams.get(e["client"]) == team and e["creep"] == creep and
+                      0 <= int(stamp) - int(e["match"]) <= 9000 and
+                      dist(tuple(map(float, e["pos"].split())), (int(x), int(y))) <= 300)
+        order = max(candidates, key=lambda e: (e["client"] == client, e["target_confirmed"]), default=None)
+        if order:
+            order["team_cleared_creep"] = True
+            if order["client"] == client:
+                order["creep_killed_near_tower"] = True
+    return defenses
 
 
 def pet_summary(events, clients):
@@ -230,6 +396,7 @@ def run(args):
         "bot_hero": bot_hero, "player_hero": player_hero,
         "lane_minutes": args.lane_window,
         "quick": args.quick,
+        "five_v_five": args.five_v_five,
         "server_sha256": sha256((SCRIPTS / "server.dll").read_bytes()).hexdigest(),
     }
     OUT.mkdir(parents=True, exist_ok=True)
@@ -239,12 +406,17 @@ def run(args):
     draft_option = " devheroes:true" if hero_pool.startswith("dev_") else ""
     test_draft = "true" if hero_pool.startswith("dis_") else "false"
     short_match = "true" if args.quick else "false"
+    team_match = "true" if args.five_v_five else "false"
+    team_size = 5 if args.five_v_five else 1
     (SCRIPTS / f"{PROFILE}.cfg").write_text(f'''Sleep 4000
 Set sv_localHeroBot true
 Set sv_localHeroBotHero Hero_{bot_hero}
 Set sv_autosaveGameLog true
-StartGame practice "{token}" "map:caldavar mode:normal teamsize:1 spectators:0 referees:0 cheats:false{quick_option}{draft_option}"
+StartGame practice "{token}" "map:caldavar mode:normal teamsize:{team_size} spectators:0 referees:0 cheats:false{quick_option}{draft_option}"
 Set cnohLocalShortMatch {short_match}
+Set sv_localHeroBotFiveVsFive {team_match}
+Set sv_localHeroBotLineup {args.lineup or "balanced"}
+Set sv_localHeroBotReverseLineup {str(args.reverse_lineup).lower()}
 Set sv_localHeroBotTests true
 LocalBotItemTest 30 log
 Set sv_localHeroBotTests {test_draft}
@@ -310,7 +482,10 @@ Goto poll
                             return report
                 if sample["phase"] == ACTIVE and bot and int(bot["hero_index"]) != 4294967295:
                     if first_match_time is None:
-                        if bot.get("hero") != f"Hero_{bot_hero}":
+                        if args.five_v_five and len(sample["players"]) != 9:
+                            time.sleep(1)
+                            continue
+                        if not args.five_v_five and bot.get("hero") != f"Hero_{bot_hero}":
                             report["error"] = f"Expected Hero_{bot_hero}, got {bot.get('hero')}"
                             return report
                         pick = PLAYER_DRAFT.search(match_log(token))
@@ -353,7 +528,20 @@ Goto poll
         events = native.splitlines()
         report["objectives"] = [line for line in events if OBJECTIVE_EVENT.match(line)]
         report["abilities"] = {}
-        creep_casts = {"0": Counter(), "30": Counter()}
+        report["participants"] = {
+            "0": {"hero": player_hero, "team": 1, "tower_damage": 0.0},
+            "30": {"hero": bot_hero, "team": 2, "tower_damage": 0.0},
+        }
+        if args.five_v_five:
+            report["lineup"] = args.lineup
+            report["reverse_lineup"] = args.reverse_lineup
+            spawned = max((s["players"] for s in report["samples"] if s["phase"] == ACTIVE),
+                          key=len, default={})
+            report["participants"] = {client: {"hero": row["hero"].removeprefix("Hero_"),
+                                              "team": int(row["team"]), "lane": int(row["lane"]),
+                                              "tower_damage": 0.0}
+                                      for client, row in spawned.items() if row["hero"].startswith("Hero_")}
+        creep_casts = {client: Counter() for client in report["participants"]}
         for line in events:
             ability = ABILITY_USE.match(line)
             if ability:
@@ -362,10 +550,6 @@ Goto poll
                 counts[name] = counts.get(name, 0) + 1
                 if player in creep_casts and LANE_CREEP_TARGET.search(line):
                     creep_casts[player][name] += 1
-        report["participants"] = {
-            "0": {"hero": player_hero, "team": 1, "tower_damage": 0.0},
-            "30": {"hero": bot_hero, "team": 2, "tower_damage": 0.0},
-        }
         threat = threat_summary(console, report["participants"], start_marker)
         pets = pet_summary(events, report["participants"])
         creep_spell_damage = spell_creep_damage(events, report["participants"])
@@ -411,6 +595,55 @@ Goto poll
                 f' name:"Ability_{bot_hero}' in line for line in events
             ),
         }
+        if args.five_v_five:
+            participants = report["participants"]
+            expected = {(team, lane, hero) for team, side in enumerate(lineup_sides(args), 1)
+                        for lane, hero in zip((2, 1, 1, 3, 3), side.split())}
+            report["checks"]["lineup_matches_teams_and_lanes"] = expected == {
+                (p["team"], p["lane"], p["hero"]) for p in participants.values()}
+            report["checks"].pop("bot_uses_expected_hero")
+            report["checks"]["ten_distinct_heroes_spawned"] = (
+                len(participants) == 10 and len({p["hero"] for p in participants.values()}) == 10)
+            report["checks"]["both_teams_use_two_one_two_lanes"] = all(
+                Counter(p["lane"] for p in participants.values() if p["team"] == team) == {1: 2, 2: 1, 3: 2}
+                for team in (1, 2)
+            )
+            report["checks"]["bots_farm_creeps_in_all_three_lanes"] = {
+                p["lane"] for p in participants.values() if p.get("creep_kills", 0) > 0} == {1, 2, 3}
+            report["support_rotations"] = support_rotations(console, start_marker)
+            report["team_fight_orders"] = team_fight_events(console, start_marker, report["samples"])
+            report["team_siege_orders"] = team_siege_events(console, start_marker, report["samples"])
+            report["team_defense_orders"] = team_defense_events(console, start_marker, report["samples"], events)
+            if args.check_defense:
+                defenses = report["team_defense_orders"]
+                report["checks"]["bots_target_creeps_attacking_friendly_towers"] = any(
+                    e["target_confirmed"] for e in defenses)
+                report["checks"]["team_clears_siege_creep_after_defense"] = any(
+                    e["creep"].endswith("Siege") and e["team_cleared_creep"] and
+                    (e["target_confirmed"] or e["creep_killed_near_tower"]) for e in defenses)
+            if args.check_siege:
+                siege = report["team_siege_orders"]
+                report["checks"]["allies_damage_same_covered_tower"] = any(
+                    e["event"] == "join" and e["confirmed"] for e in siege)
+                report["checks"]["allies_convert_combat_to_tower_pressure"] = any(
+                    e["event"] == "join" and e["post_fight"] == "1" and e["confirmed"] for e in siege)
+                report["checks"]["bot_leaves_tower_when_cover_is_lost"] = any(
+                    e["event"] == "cover_lost" and e["confirmed"] for e in siege)
+            if args.check_teamfight:
+                team_fights = report["team_fight_orders"]
+                focus = [order for order in team_fights if order["event"] == "focus" and order["confirmed"]]
+                report["checks"]["allies_focus_same_hero"] = bool(focus)
+                report["checks"]["allies_follow_up_shared_target"] = any(order["follow"] == "1" for order in focus)
+                report["checks"]["allies_fall_back_after_ally_retreat"] = any(
+                    order["event"] == "withdraw" and order["confirmed"] for order in team_fights)
+            if args.check_support:
+                trips = report["support_rotations"]
+                arrived = [trip for trip in trips if trip["home_lane"] != trip["support_lane"] and
+                           0 < trip.get("arrive_ms", 0) - trip["start_ms"] <= 15000]
+                report["checks"]["cross_lane_support_arrives_during_combat"] = bool(arrived)
+                report["checks"]["support_returns_to_original_lane"] = any(
+                    0 < trip.get("back_ms", 0) - trip["return_ms"] <= 35000
+                    for trip in arrived if "return_ms" in trip)
         if args.lane_window:
             report["checks"]["lane_window_completed"] = bool(report.get("limit_reached")) or report.get("winner") in (1, 2)
         else:
@@ -437,6 +670,11 @@ Goto poll
             report["checks"]["short_match_spawns_earlier_siege_creeps"] = bool(siege and 0 < int(siege[1]) <= 6)
             report["checks"]["match_finishes_within_target_time"] = (
                 0 < report.get("match_ms", 0) <= QUICK_TARGET_MS)
+        elif args.five_v_five:
+            report["checks"]["both_teams_attack_buildings"] = all(
+                any(p["team"] == team and p.get("building_damage", 0) > 0 for p in report["participants"].values())
+                for team in (1, 2)
+            )
         elif not args.lane_window:
             report["checks"]["bot_dealt_building_damage"] = any(
                 float(sample["players"].get("30", {}).get("building_damage", 0)) > 0
@@ -457,12 +695,12 @@ Goto poll
                     float(player["hero_damage"]) > 0
                     for sample in report["samples"] for player in sample["players"].values()
                 )
-                for client, hero in (("30", bot_hero), ("0", player_hero)):
+                for client, hero in (() if args.five_v_five else (("30", bot_hero), ("0", player_hero))):
                     if hero in CORE_ABILITIES:
                         report["checks"][f"{hero.lower()}_uses_core_ability"] = (
                             report["participants"][client]["core_activations"] > 0
                         )
-        if args.bot_hero == "hammerstorm" and not (args.lane_window or args.quick):
+        if args.bot_hero == "hammerstorm" and not (args.five_v_five or args.lane_window or args.quick):
             report["checks"]["hammerstorm_equips_own_build"] = all(
                 any(line.startswith(event) and " player:30 " in line and f' item:"{item}"' in line
                     for line in events)
@@ -648,9 +886,26 @@ def main():
     parser.add_argument("--lane-window", type=int, metavar="MINUTES",
                         help="measure the opening lane for this many game minutes")
     parser.add_argument("--quick", action="store_true", help="validate a full 1v1 with the faster economy")
+    parser.add_argument("--five-v-five", action="store_true", help="validate a full 5v5 bot match")
+    parser.add_argument("--lineup", choices=LINEUPS, help="5v5 roster preset (default balanced)")
+    parser.add_argument("--reverse-lineup", action="store_true", help="exchange 5v5 teams and keep each hero's lane")
+    parser.add_argument("--check-support", action="store_true", help="also require a complete 5v5 support rotation")
+    parser.add_argument("--check-teamfight", action="store_true", help="also require shared focus, follow-up and withdrawal")
+    parser.add_argument("--check-siege", action="store_true", help="also require coordinated 5v5 tower pressure and disengagement")
+    parser.add_argument("--check-defense", action="store_true", help="also require successful 5v5 tower defense")
     parser.add_argument("--volume", type=int, default=15, metavar="PERCENT")
     parser.add_argument("--label", default="bot-match-runtime-validation")
     args = parser.parse_args()
+    if (args.lineup or args.reverse_lineup) and not args.five_v_five:
+        parser.error("--lineup and --reverse-lineup require --five-v-five")
+    if (args.check_support or args.check_teamfight or args.check_siege or args.check_defense) and not args.five_v_five:
+        parser.error("5v5 behavior checks require --five-v-five")
+    if args.five_v_five:
+        if args.swap or args.quick or args.lane_window or args.player_hero or args.bot_hero != 'pyromancer':
+            parser.error('--five-v-five uses preset teams and a full match')
+        args.opponent = 'auto'
+        args.lineup = args.lineup or "balanced"
+        args.bot_hero = lineup_sides(args)[1].split()[0].lower()
     if args.swap and args.opponent != "auto":
         parser.error("--swap requires --opponent auto")
     if args.lane_window is not None and (args.lane_window <= 0 or args.opponent != "auto" or args.quick):

@@ -2071,6 +2071,7 @@ void    CGameServer::Concede(int iLosingTeam)
 void    CGameServer::Reset(bool bFailed, const tstring &sReason, bool bAborted, EMatchAbortedReason eAbortedReason)
 {
     m_mapLocalHeroBots.clear();
+    m_mapLocalBotPush.clear();
     ReplayManager.StopRecording();
 
     SetGameTime(INVALID_TIME);

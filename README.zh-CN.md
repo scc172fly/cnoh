@@ -24,6 +24,8 @@ cNoH 是在 NoH 基础上继续维护的开发工程，包含本地英雄机器�
 游戏内置的 85 位英雄均可作为本地 1v1 对手，可按英雄 ID 选择，例如 `-BotHero Hero_DwarfMagi`。
 运行 `.\Start-Bot-Match.cmd -Quick` 可按正常 1 倍速打快节奏 1v1，节奏目标约 25 分钟。短局加快金币和经验积累，降低防御塔的防守强度，让兵线更早成长、攻城兵更频繁地出现。击破对方水晶即获胜。
 也可以运行 `.\Build-Run-cNoH.cmd -Quick`，一键构建后启动快节奏 1v1。
+运行 `.\Start-Bot-Match.cmd -FiveVsFive` 可开始 Caldavar 本地 5v5。默认操控锤子，四名机器人做队友，对面是五名机器人。双方开局均按边路各两人、中路一人分线。
+在 `-FiveVsFive` 后加 `-Lineup melee`、`-Lineup ranged` 或 `-Lineup summons`，可分别选择近战、远程或召唤阵容，对应中路英雄为 Deadwood、Chipper 和 Defiler。`Build-Run-cNoH.cmd` 也支持这些参数。
 开发时可运行 `python -X utf8 scripts/validation/validate-bot-roster.py --volume 5` 做全英雄基础回归。
 
 在同一个工程目录里用 `git switch dev` 切到开发分支，用 `git switch main` 切回主分支。两个分支共用该目录内的 `.local`。
@@ -58,7 +60,7 @@ powershell.exe -NoProfile -File .\scripts\windows\build.ps1 -ToolRoot C:\cnoh-to
 
 机器人控制器使用原生 C++ 实现，决策参考 [honteam 的 Lua 机器人脚本](https://github.com/honteam/Heroes-of-Newerth-Bots/tree/566be1a8bcf9458c68ccae7e07380392ba948ed5/bots)。详细行为和开发测试命令见[本地机器人说明](docs/development/local-bot.md)。
 
-火女和锤子各有自己的技能与出装策略。多人协作的 5v5 行为属于后续开发范围。控制器用于本地练习局，回放时不运行。
+火女和锤子各有自己的技能与出装策略。5v5 机器人支持转线支援、集火、跟撤、协同推塔和守塔。攻破高地塔后，队友会沿该路重新集结，基地受袭时就近回防，水晶暴露后优先在安全条件下集火。控制器用于本地练习局，回放时不运行。
 
 ## 操作方式
 
