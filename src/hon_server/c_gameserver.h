@@ -331,6 +331,14 @@ private:
         uint        uiDangerTestTowerUID;
         CVec2f      v2Waypoint;
         CVec2f      v2LastGoal;
+        CVec2f      v2MoveAnchor{V2_ZERO};
+        uint        uiMoveSample{INVALID_TIME};
+        uint        uiMoveSince{0};
+        uint        uiNextMoveLog{0};
+        uint        uiSidestepUntil{0};
+        uint        uiNextSidestep{0};
+        bool        bWalkOrder{false};
+        bool        bStepLeft{false};
         ELocalBotSupport eSupport{ELocalBotSupport::None};
         uint        uiSupportAllyUID{INVALID_INDEX};
         uint        uiSupportEnemyUID{INVALID_INDEX};
@@ -416,7 +424,7 @@ private:
         const CVec2f &v2Goal, const CVec2f &v2Home, const SLocalHeroBot &bot, CVec2f &v2Land);
     bool        LocalHeroBotTowerSafe(IHeroEntity *pHero, const CVec2f &v2Position, bool bHeroAttack, float fExtraRange = 0.0f);
     CVec2f      LocalHeroBotSafeAdvance(IHeroEntity *pHero, const CVec2f &v2Goal, bool &bAdjusted,
-                    bool bHeroAttack, const SLocalHeroBot &bot);
+                    bool bHeroAttack, const SLocalHeroBot &bot, CVec2f *pClipTower = nullptr);
     bool        CanLocalHeroBotEngage(IHeroEntity *pHero, IUnitEntity *pTarget, const SLocalHeroBot &bot);
 
     void        StartPause(CPlayer *pPlayer);

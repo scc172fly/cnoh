@@ -16,6 +16,9 @@
 #include "../k2/c_hostserver.h"
 #include "../k2/c_clientconnection.h"
 #include "../k2/c_path.h"
+#include "../k2/s_traceinfo.h"
+#include "../hon_shared/i_behavior.h"
+#include "../hon_shared/c_asmoving.h"
 
 CVAR_BOOLF(sv_localHeroBot, true, CVAR_SAVECONFIG);
 CVAR_BOOL(sv_localHeroBotFiveVsFive, false);
@@ -1091,6 +1094,8 @@ void CGameServer::ThinkLocalHeroBots()
         const TCHAR *pBaseAction(nullptr);
         IUnitEntity *pDefendedTower(nullptr);
         CVec2f v2Goal(v2Home);
+        CVec2f v2RawGoal(V2_ZERO), v2ClipTower(V2_ZERO);
+        bool bClipped(false);
         bool bTowerDanger(bot.bThreatRetreating);
         bool bHoldLane(false);
         const UnitList &lUnits(GetUnitList());
@@ -1401,7 +1406,9 @@ void CGameServer::ThinkLocalHeroBots()
             if (pTarget == nullptr)
             {
                 bool bAdjusted(false);
-                v2Goal = LocalHeroBotSafeAdvance(pHero, v2Goal, bAdjusted, false, bot);
+                v2RawGoal = v2Goal;
+                v2Goal = LocalHeroBotSafeAdvance(pHero, v2Goal, bAdjusted, false, bot, &v2ClipTower);
+                bClipped = bAdjusted;
                 // A lateral lane change can cut across a surviving high-ground tower.
                 // Approach the breached gate from outside, keeping the same safety checks.
                 if (bAdjusted && bot.uiPushLane != 0 && !bReturnHome && !bHoldLane &&
@@ -1839,6 +1846,7 @@ void CGameServer::ThinkLocalHeroBots()
                 cmd.uiIndex = uiTarget;
                 pHero->PlayerCommand(cmd);
                 bot.uiLastOrder = GetGameTime();
+                bot.bWalkOrder = false;
                 // Leave a moving escape time to land before issuing the follow-up walk.
                 uint uiLock(MAX(1250u, pAbility->GetAdjustedCastTime() + 150));
                 if (bEscapeAbility && bMovementEscape) uiLock = MAX(650u, pAbility->GetAdjustedCastTime() + 100);
@@ -1864,7 +1872,89 @@ void CGameServer::ThinkLocalHeroBots()
 
         if (!bCasting && !pHero->GetBrain().IsCurrentBehaviorChanneling())
         {
-            bool bChanged(bot.uiMode != uiOldMode || bot.uiLastOrder == INVALID_TIME);
+            const uint uiNow(GetGameTime());
+            IBehavior *pBehavior(pHero->GetBrain().GetCurrentBehavior());
+            const bool bMoving(pBehavior != nullptr && pBehavior->GetType() == EBT_MOVE);
+            // A clipped approach can end under the hero. Wait for cover or a new
+            // combat target instead of continually ordering a zero-length walk.
+            if (bClipped && bot.uiMode == BOT_EVADE && !pHero->IsAttacking() &&
+                DistanceSq(v2Position, v2Goal) <= SQR(55.0f))
+                bHoldLane = true;
+            const bool bWalk(pHero->GetIsMobile() && pTarget == nullptr && !bHoldLane && !pHero->IsAttacking() &&
+                !pHero->IsStunned() && !pHero->IsImmobilized());
+            const bool bFar(bWalk && DistanceSq(v2Position, v2Goal) > SQR(180.0f));
+            const bool bTrack(bFar && bot.bWalkOrder && bMoving && uiOldMode == bot.uiMode &&
+                DistanceSq(bot.v2LastGoal, v2Goal) < SQR(128.0f) &&
+                DistanceSq(v2Position, pBehavior->GetGoal()) > SQR(150.0f));
+            if (!bTrack || bot.uiMoveSample == INVALID_TIME || uiNow - bot.uiMoveSample > 500 ||
+                DistanceSq(bot.v2MoveAnchor, v2Position) > SQR(48.0f))
+            {
+                bot.v2MoveAnchor = v2Position;
+                bot.uiMoveSince = uiNow;
+            }
+            bot.uiMoveSample = bTrack ? uiNow : INVALID_TIME;
+            const bool bStalled(bTrack && uiNow - bot.uiMoveSince >= 3000 && uiNow >= bot.uiNextSidestep);
+            if (bStalled || (bClipped && bot.uiMode == BOT_EVADE && uiNow >= bot.uiNextMoveLog))
+            {
+                CASMoving *pMove(static_cast<CASMoving *>(pHero->GetBrain().GetActionState(ASID_MOVING)));
+                Console << _T("LocalBotWalk: client=") << it->first << _T(" match=") << GetMatchTime()
+                    << _T(" pos=") << v2Position << _T(" raw=") << v2RawGoal << _T(" goal=") << v2Goal
+                    << _T(" tower=") << v2ClipTower << _T(" move=") << bMoving
+                    << _T(" path=") << (bMoving && pBehavior->GetPath() != INVALID_POOL_HANDLE)
+                    << _T(" blocked=") << (pMove != nullptr && pMove->IsBlocked())
+                    << _T(" stalled=") << bStalled << newl;
+                bot.uiNextMoveLog = uiNow + 2500;
+            }
+            // Never count a clipped stop, attack windup or disabled unit as a failed walk.
+            if (bStalled)
+            {
+                bot.uiNextSidestep = uiNow + 6000;
+                bot.uiMoveSample = INVALID_TIME;
+                bot.uiLastOrder = INVALID_TIME; // Replan even if all offsets fail.
+                const CVec2f v2Forward(Normalize(v2Goal - v2Position));
+                const CVec2f v2Side(-v2Forward.y, v2Forward.x);
+                bot.bStepLeft = !bot.bStepLeft;
+                const CVec2f v2Lateral(v2Side * (bot.bStepLeft ? 1.0f : -1.0f));
+                // Try both flanks, then back out of a concave obstacle. Check the
+                // swept hull as a valid path alone can still hit a cliff.
+                const CVec2f offsets[] = {
+                    v2Lateral * 260.0f, v2Lateral * -260.0f,
+                    (v2Lateral - v2Forward) * 180.0f, (v2Lateral + v2Forward) * -180.0f,
+                    v2Forward * -220.0f, v2Lateral * 128.0f, v2Lateral * -128.0f, v2Forward * -128.0f
+                };
+                for (const CVec2f &v2Offset : offsets)
+                {
+                    const CVec2f v2Step(v2Position + v2Offset);
+                    if (!IsInBounds(v2Step.x, v2Step.y)) continue;
+                    STraceInfo trace;
+                    TraceBox(trace, pHero->GetPosition(), GetTerrainPosition(v2Step),
+                        pHero->GetBounds(), TRACE_UNIT_MOVEMENT, pHero->GetWorldIndex());
+                    if (trace.bStartedInSurface || trace.fFraction < 0.99f) continue;
+                    bool bUnsafe(false);
+                    LocalHeroBotSafeAdvance(pHero, v2Step, bUnsafe, true, bot);
+                    if (bUnsafe) continue;
+                    const PoolHandle hPath(FindPath(v2Position, pHero->GetBounds().GetDim(X) * 0.5f,
+                        NAVIGATION_TREE | NAVIGATION_CLIFF | NAVIGATION_BUILDING, v2Step, 0.0f));
+                    if (hPath == INVALID_POOL_HANDLE) continue;
+                    CPath *pPath(AccessPath(hPath));
+                    const bool bReachable(pPath != nullptr && pPath->Exists() && pPath->GetLength() < 380.0f &&
+                        DistanceSq(pPath->GetGoal(), v2Step) < SQR(48.0f));
+                    FreePath(hPath);
+                    if (!bReachable) continue;
+                    v2Goal = v2Step;
+                    bot.uiSidestepUntil = uiNow + 1250;
+                    Console << _T("LocalBotStep: client=") << it->first << _T(" goal=") << v2Goal << newl;
+                    break;
+                }
+            }
+            else if (bFar && uiNow < bot.uiSidestepUntil && uiOldMode == bot.uiMode && bot.bWalkOrder &&
+                !bot.bThreatRetreating && DistanceSq(v2Position, bot.v2LastGoal) > SQR(60.0f))
+                v2Goal = bot.v2LastGoal;
+            else
+                bot.uiSidestepUntil = 0;
+
+            bool bChanged(bot.uiMode != uiOldMode || bot.uiLastOrder == INVALID_TIME ||
+                (bot.uiMode == BOT_EVADE && pTarget == nullptr && bot.bWalkOrder == bHoldLane));
             if (pTarget != nullptr)
                 bChanged = bChanged || pTarget->GetUniqueID() != bot.uiTargetUID ||
                     (pHero->IsIdle() && GetGameTime() - bot.uiLastOrder > 1500);
@@ -1881,6 +1971,7 @@ void CGameServer::ThinkLocalHeroBots()
                 SUnitCommand cmd(pTarget != nullptr ? UNITCMD_ATTACK : bHoldLane ? UNITCMD_HOLD : UNITCMD_MOVE);
                 cmd.iClientNumber = it->first;
                 cmd.uiIndex = pTarget != nullptr ? pTarget->GetIndex() : INVALID_INDEX;
+                bot.bWalkOrder = pTarget == nullptr && !bHoldLane;
                 cmd.v2Dest = v2Goal;
                 pHero->PlayerCommand(cmd);
                 if (bot.uiPushLane != 0 && bot.uiMode == BOT_ADVANCE && pBaseAction == nullptr && !bHoldLane)

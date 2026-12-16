@@ -182,7 +182,7 @@ bool CGameServer::LocalHeroBotTowerSafe(IHeroEntity *pHero, const CVec2f &v2Posi
 }
 
 CVec2f CGameServer::LocalHeroBotSafeAdvance(IHeroEntity *pHero, const CVec2f &v2Goal, bool &bAdjusted,
-    bool bHeroAttack, const SLocalHeroBot &bot)
+    bool bHeroAttack, const SLocalHeroBot &bot, CVec2f *pClipTower)
 {
     bAdjusted = false;
     const CVec2f v2Position(pHero->GetPosition().xy());
@@ -215,6 +215,8 @@ CVec2f CGameServer::LocalHeroBotSafeAdvance(IHeroEntity *pHero, const CVec2f &v2
         // Clip at the first intersection, even when both segment ends are safe.
         const float fPerpendicularSq(MAX(0.0f, DotProduct(v2Offset, v2Offset) - SQR(fProjection)));
         const float fEntry(fProjection - sqrt(MAX(0.0f, SQR(fRadius) - fPerpendicularSq)));
+        if (pClipTower != nullptr && fEntry - 40.0f < fLength)
+            *pClipTower = pTower->GetPosition().xy();
         fLength = MIN(fLength, MAX(0.0f, fEntry - 40.0f));
         bAdjusted = true;
     }

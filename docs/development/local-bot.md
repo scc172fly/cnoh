@@ -361,6 +361,32 @@ The ranged lineup can finish a full match without a qualifying cross-lane
 support trip. The support checks still fail if no helper reaches live combat
 and returns. Review the support events alongside the crystal result.
 
+### Movement diagnostics
+
+A stationary hero can be attacking, casting, disabled or waiting for creep
+cover. Check the console log before interpreting a pause as a path failure.
+For example, use the following command on a saved validation run.
+
+```powershell
+Select-String -Path .local/logs/bot-match-five-v-five.console.log -Pattern 'LocalBotWalk:|LocalBotStep:'
+```
+
+For an ordinary clipped advance, compare `pos`, `raw`, `goal` and `tower`.
+The bot can hold when the safe endpoint is within 55 units. An absent path
+at that endpoint is expected. With no normal advance to clip, the raw and
+tower fields may be zero. Path and blocked flags describe the current
+behavior before the next command.
+
+The movement watchdog requires a continuing move order, a distant goal and
+three seconds within 48 units of the anchor. Attacking, holding, channeling,
+stuns, immobilization and gaps in movement sampling break the observation.
+A stall triggers a replan. Short lateral and backward steps must pass collision,
+tower safety and navigation checks. Retries are spaced at least six seconds
+apart. A `LocalBotStep` entry records a selected detour. Confirm displacement
+in subsequent player samples, since a selected step can still be interrupted.
+
+### Full-match validation
+
 The native 5v5 validation controls both teams and verifies ten distinct heroes,
 the opening lane assignments, lane farming, building damage and the native
 result at crystal destruction.
