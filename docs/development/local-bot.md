@@ -339,6 +339,10 @@ When cover returns, a bot leaving tower avoidance can join a teammate's attack
 without waiting for the usual order interval if it has no attack in progress.
 Bots near a friendly tower prioritize enemy creeps attacking it when hero
 pressure is low. Siege creeps get the highest defensive priority.
+A defender checks the current attack state and remembers the siege creep's
+last tower target for up to two seconds between shots. It can respond to
+a threatened tower within 1,500 units without interrupting an active attack.
+The validation still requires a matching kill within nine seconds.
 
 After the first enemy high-ground tower falls, the team uses that breach
 for subsequent advances, including trips back from the fountain. A surviving
@@ -395,16 +399,30 @@ result at crystal destruction.
 python -X utf8 scripts/validation/validate-bot-match.py --five-v-five --check-support --check-teamfight --check-siege --check-defense --scale 4 --minutes 115 --volume 5 --label bot-match-five-v-five
 ```
 
-Bots choose support trips by navigable path length. They can leave immediately
-on a short route when both heroes are already attacking each other, or when an
-enemy attacks an ally who is outnumbered or at 82% health or lower. Bots prefer
-the attacker over closer bystanders. They first look for a safe approach point
-700 units from the enemy and within 1,000 units of the ally. They discount
-the final stretch inside both arrival radii (1,050 units from the enemy and
-1,250 from the ally). For approaches longer than five seconds, an
-enemy must be attacking the ally and the same ally must qualify for two seconds.
-The ally must be exchanging attacks or facing at least two nearby enemies.
-Bots skip approaches requiring seven or more seconds of movement.
+Eligible bots check for cross-lane fights every 250 ms. They prioritize
+mutual exchanges, then enemies attacking an ally, then the ally's own target.
+The last attack target remains relevant for 500 ms after the attack ends.
+Helpers approach from their side of the fight, aiming slightly closer to the
+ally. They anticipate up to half a second of movement, capped at 150 units.
+If a tower blocks this approach, the helper checks both sides of the ally.
+If the original opponent moves out of reach, a helper near the ally can
+switch to a visible attacker already in range.
+
+Travel estimates use navigable path length and discount the final stretch
+inside both arrival radii (1,050 units from the enemy and 1,250 from the ally).
+A helper can respond immediately to an incoming attack within five seconds
+of travel. If only the ally is attacking, this window is four seconds, the
+pair must be within 700 units and the ally and enemy need at least 45% and
+25% health respectively. Regrouping helpers must still be heading toward
+the breach and have less than three seconds of travel.
+
+When a tower blocks the return point, the helper tries a safe point 350
+units short of it inside the existing 450-unit return radius before falling
+back toward home. Approaches over five seconds require an attacker and
+one second of persistent pressure. Normally this means a mutual exchange
+or multiple enemies. A single pursuer within 750 units also qualifies for
+a trip of up to six seconds if the ally has 30% to 82% health and is not
+moving away from the helper. Bots skip trips requiring seven or more seconds.
 These departures are logged as `sustained_pressure`. While traveling, bots can
 move the rally with the ally or switch to another visible enemy fighting that
 ally. They turn back if tower coverage blocks the route or the fight ends.
