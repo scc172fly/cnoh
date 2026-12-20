@@ -81,7 +81,7 @@ LINEUPS = {
                 "Pyromancer WolfMan Hellbringer Zephyr Yogi"),
 }
 ENDED = 7
-QUICK_TARGET_MS = 30 * 60000
+QUICK_TARGET_MS = 35 * 60000
 MATCH_START_TIMEOUT_SECONDS = 12 * 60
 SYNCHRONIZE = 0x00100000
 WAIT_TIMEOUT = 258
@@ -144,6 +144,44 @@ def player_hero_key(args):
     return args.player_hero or ("hammerstorm" if args.bot_hero == "pyromancer" else "pyromancer")
 
 
+def spell_orders(console, start_marker, events, prefix):
+    """Pair orders with native activations, not damage or confirmed kills."""
+    marker = start_marker.search(console)
+    if not marker:
+        return []
+    orders = []
+    pending = {}
+    for line in console[marker.end():].splitlines():
+        if not line.startswith(prefix):
+            continue
+        fields = dict(re.findall(r"(\w+)=(\S+)", line))
+        if not fields.get("match", "").isdigit() or not all(
+                key in fields for key in ("client", "ability", "reason", "target")):
+            continue
+        fields["match"] = int(fields["match"])
+        fields["activated_ms"] = None
+        orders.append(fields)
+        pending.setdefault((fields["client"], fields["ability"]), []).append(fields)
+
+    for line in events:
+        use = ABILITY_USE.match(line)
+        if not use or use.groups() not in pending:
+            continue
+        timestamp = re.search(r"\btime:(\d+)", line)
+        if not timestamp:
+            continue
+        when = int(timestamp[1])
+        # A canceled cast may have been retried. Credit only the latest
+        # preceding order, allowing time for Sniper's three-second channel.
+        for order in reversed(pending[use.groups()]):
+            if order["match"] > when:
+                continue
+            if order["activated_ms"] is None and when - order["match"] <= 4000:
+                order["activated_ms"] = when
+            break
+    return orders
+
+
 def threat_summary(console, clients, start_marker=None):
     """Count tactical retreats and returns followed by another retreat within four seconds."""
     reasons = {client: Counter() for client in clients}
@@ -199,7 +237,16 @@ def support_rotations(console, start_marker):
     marker = start_marker.search(console)
     active = {}
     rotations = []
+    routes = {}
     for line in console[marker.end():].splitlines() if marker else ():
+        if line.startswith(("LocalBotSupportRoute: ", "LocalBotSupportStop: ")):
+            fields = dict(re.findall(r"(\w+)=(\S+)", line))
+            client = fields.pop("client", None)
+            if line.startswith("LocalBotSupportRoute: "):
+                routes[client] = fields
+            elif client in active:
+                active[client]["stop"] = fields
+            continue
         event = SUPPORT_EVENT.match(line)
         if not event:
             continue
@@ -209,6 +256,8 @@ def support_rotations(console, start_marker):
                         "support_lane": int(destination), "start_ms": int(stamp)}
             if reason and reason != "none":
                 rotation["start_reason"] = reason
+            if client in routes:
+                rotation["route"] = routes.pop(client)
             active[client] = rotation
             rotations.append(rotation)
         elif client in active and action in ("reroute", "retarget"):
@@ -400,7 +449,7 @@ def run(args):
         "server_sha256": sha256((SCRIPTS / "server.dll").read_bytes()).hexdigest(),
     }
     OUT.mkdir(parents=True, exist_ok=True)
-    quick_option = " easymode:true" if args.quick else ""
+    quick_option = " easymode:true" if args.quick and not args.five_v_five else ""
     hero_definitions = bundled_hero_definitions(SCRIPTS.parent / "heroes")
     hero_pool = hero_definitions[player_hero].get("team", "").lower()
     draft_option = " devheroes:true" if hero_pool.startswith("dev_") else ""
@@ -414,6 +463,8 @@ Set sv_localHeroBotHero Hero_{bot_hero}
 Set sv_autosaveGameLog true
 StartGame practice "{token}" "map:caldavar mode:normal teamsize:{team_size} spectators:0 referees:0 cheats:false{quick_option}{draft_option}"
 Set cnohLocalShortMatch {short_match}
+Set sv_localHeroBotSpellTrace true
+Set sv_localHeroBotSupportTrace {team_match}
 Set sv_localHeroBotFiveVsFive {team_match}
 Set sv_localHeroBotLineup {args.lineup or "balanced"}
 Set sv_localHeroBotReverseLineup {str(args.reverse_lineup).lower()}
@@ -550,6 +601,9 @@ Goto poll
                 counts[name] = counts.get(name, 0) + 1
                 if player in creep_casts and LANE_CREEP_TARGET.search(line):
                     creep_casts[player][name] += 1
+        report["ultimate_orders"] = spell_orders(console, start_marker, events, "LocalBotUltimate: ")
+        report["cover_shots"] = spell_orders(console, start_marker, events, "LocalBotCoverShot: ")
+        report["rescue_orders"] = spell_orders(console, start_marker, events, "LocalBotRescue: ")
         threat = threat_summary(console, report["participants"], start_marker)
         pets = pet_summary(events, report["participants"])
         creep_spell_damage = spell_creep_damage(events, report["participants"])
@@ -611,6 +665,15 @@ Goto poll
             report["checks"]["bots_farm_creeps_in_all_three_lanes"] = {
                 p["lane"] for p in participants.values() if p.get("creep_kills", 0) > 0} == {1, 2, 3}
             report["support_rotations"] = support_rotations(console, start_marker)
+            trips = report["support_rotations"]
+            report["support_summary"] = {
+                "starts": len(trips),
+                "arrivals": sum("arrive_ms" in trip for trip in trips),
+                "with_hero_damage": sum(trip.get("assist_hero_damage", 0) > 0 for trip in trips),
+                "already_home": sum("return_ms" in trip and trip["return_ms"] == trip.get("back_ms")
+                                    for trip in trips),
+                "misses": dict(Counter(trip["missed_reason"] for trip in trips if "missed_reason" in trip)),
+            }
             report["team_fight_orders"] = team_fight_events(console, start_marker, report["samples"])
             report["team_siege_orders"] = team_siege_events(console, start_marker, report["samples"])
             report["team_defense_orders"] = team_defense_events(console, start_marker, report["samples"], events)
@@ -659,7 +722,12 @@ Goto poll
                 report["checks"]["mobility_does_not_stall_a_base_return"] = all(
                     row[BASE_RETURN_STALL_FIELD] < 120
                     for row in report["participants"].values() if row["mobility_escape_orders"])
-        if args.quick:
+        if (args.quick or args.five_v_five) and report.get("match_ms"):
+            # Report stomps separately. Never stop a live game at either boundary.
+            elapsed = report["match_ms"]
+            report["pace"] = ("early" if elapsed < 25 * 60000 else
+                              "late" if elapsed > QUICK_TARGET_MS else "on_target")
+        if args.quick and not args.five_v_five:
             report["checks"]["short_match_uses_faster_economy"] = any(
                 line.startswith("INFO_SETTINGS ") and "Option_EasyMode" in line for line in events)
             siege = FIRST_SHORT_SIEGE.search(console)
@@ -671,6 +739,11 @@ Goto poll
             report["checks"]["match_finishes_within_target_time"] = (
                 0 < report.get("match_ms", 0) <= QUICK_TARGET_MS)
         elif args.five_v_five:
+            if args.quick:
+                report["checks"]["team_preserves_normal_economy"] = any(
+                    line.startswith("INFO_SETTINGS ") and "Option_EasyMode" not in line for line in events)
+                if report.get("match_ms", 0) > 16 * 60000:
+                    report["checks"]["team_late_push"] = "LocalBotTeamPush: wave=30 " in console
             report["checks"]["both_teams_attack_buildings"] = all(
                 any(p["team"] == team and p.get("building_damage", 0) > 0 for p in report["participants"].values())
                 for team in (1, 2)
@@ -808,6 +881,9 @@ def matchup_stats(match):
             row[BASE_RETURN_STALL_FIELD] = stalled_returns["0" if team == 1 else "30"]
     if any("retreat_reasons" not in row for row in players.values()):
         console = report_path.with_suffix(".console.log").read_text(encoding="utf-8")
+        report["ultimate_orders"] = spell_orders(console, start_marker, events, "LocalBotUltimate: ")
+        report["cover_shots"] = spell_orders(console, start_marker, events, "LocalBotCoverShot: ")
+        report["rescue_orders"] = spell_orders(console, start_marker, events, "LocalBotRescue: ")
         threat = threat_summary(console, ("0", "30"))
         for (_, team), row in players.items():
             row.update(threat["0" if team == 1 else "30"])
@@ -885,7 +961,7 @@ def main():
     parser.add_argument("--minutes", type=int, default=55)
     parser.add_argument("--lane-window", type=int, metavar="MINUTES",
                         help="measure the opening lane for this many game minutes")
-    parser.add_argument("--quick", action="store_true", help="validate a full 1v1 with the faster economy")
+    parser.add_argument("--quick", action="store_true", help="use faster 1v1 economy or late 5v5 waves")
     parser.add_argument("--five-v-five", action="store_true", help="validate a full 5v5 bot match")
     parser.add_argument("--lineup", choices=LINEUPS, help="5v5 roster preset (default balanced)")
     parser.add_argument("--reverse-lineup", action="store_true", help="exchange 5v5 teams and keep each hero's lane")
@@ -901,7 +977,7 @@ def main():
     if (args.check_support or args.check_teamfight or args.check_siege or args.check_defense) and not args.five_v_five:
         parser.error("5v5 behavior checks require --five-v-five")
     if args.five_v_five:
-        if args.swap or args.quick or args.lane_window or args.player_hero or args.bot_hero != 'pyromancer':
+        if args.swap or args.lane_window or args.player_hero or args.bot_hero != 'pyromancer':
             parser.error('--five-v-five uses preset teams and a full match')
         args.opponent = 'auto'
         args.lineup = args.lineup or "balanced"

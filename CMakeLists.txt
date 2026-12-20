@@ -1843,6 +1843,7 @@ set(HON_SERVER_SOURCES
   src/hon_server/c_gameserver.cpp
   src/hon_server/c_gameserver.h
   src/hon_server/c_localherobot.cpp
+  src/hon_server/c_localherobotspells.cpp
   src/hon_server/c_localherobotshop.cpp
   src/hon_server/c_localherobotitems.cpp
   src/hon_server/c_localherobotitemtest.cpp

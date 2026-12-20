@@ -158,11 +158,42 @@ Pass `-BotHero Hero_Legionnaire` or `-BotHero Hero_Pestilence` to play
 Hammerstorm against either of the melee bots.
 Use the same option with the registered hero name, such as `Hero_DwarfMagi`,
 to select another supported opponent.
-Pass `-Quick` to play a full match at normal speed with faster income and
-experience and lighter tower defenses. The launcher selects the game's Easy
-Mode economy. This 1v1 sends siege creeps every six waves with the default
-lane settings and reaches larger lane formations earlier. Destroy the enemy
-base to win.
+The default Windows 1v1 launch uses Easy Mode at normal speed. It targets
+25–35 minutes with faster income, experience, lighter tower defenses and
+earlier formation upgrades. With default lane settings, every sixth wave
+includes siege creeps. `-Quick` remains an explicit alias. Use `-Classic` for
+the original rules, including `-FiveVsFive -Classic` for standard team waves.
+The default local 5v5 keeps the economy and tower defenses intact. From
+wave 30 (15:30 by default), each additional wave advances formation
+progression by three instead of one. Siege creeps spawn every fifth wave
+unless disabled or already more frequent. Both teams use the same schedule.
+All full matches continue until a base falls. The validator keeps the
+original rules unless given `--quick` for either match size. Its `pace`
+field distinguishes early finishes, 25–35 minutes and longer matches.
+
+### Combat spells
+
+`c_localherobotspells.cpp` selects optional casts after escape and self-care.
+Single-target bursts use unboosted first-impact damage and current armor.
+Bounces need another nearby target unless the first hit should finish.
+Area controls check projected range and existing disables. Channel and
+position spells have separate range and health checks. In 5v5, support
+heroes can heal or shield wounded teammates in range during combat.
+These checks do not issue movement or change lane assignments.
+
+Valkyrie can also fire at a visible enemy attacking an ally beyond ordinary
+combat range. The bot checks mana, target movement and predicted blockers.
+The validator records these orders separately in `cover_shots`. A shot does
+not count as arrival. The `support_summary` field separates starts, arrivals,
+trips with hero damage, immediate returns and missed contacts. A same-tick
+return is still excluded from the strict return-to-lane check.
+
+The match validator enables `sv_localHeroBotSpellTrace` for its private session.
+`ultimate_orders` and `rescue_orders` list decisions from the new selectors.
+Each `activated_ms` is the native match timestamp of a matching activation
+by the same client within four seconds, or null if unmatched. Use each
+participant's `ability_activations` for total casts, including existing
+hero-specific logic. Activations do not confirm hits or channel completion.
 
 In-game controls: right-click moves/attacks and left-click selects. F10 toggles
 the menu and Escape closes it. F1 selects your hero. The camera follows your own

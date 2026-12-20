@@ -1,11 +1,15 @@
 param(
     [switch]$Quick,
+    [switch]$Classic,
     [switch]$FiveVsFive,
     [ValidateSet('balanced', 'melee', 'ranged', 'summons')]
     [string]$Lineup = 'balanced'
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Quick -and ($Classic -or $FiveVsFive)) {
+    throw 'Use -Quick only for a non-classic 1v1.'
+}
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $localRoot = Join-Path $projectRoot '.local'
 $logRoot = Join-Path $localRoot 'logs'
@@ -25,7 +29,7 @@ try {
     }
     & (Join-Path $PSScriptRoot 'prepare-toolchain.ps1') -ToolRoot $localRoot
     & (Join-Path $PSScriptRoot 'build.ps1')
-    & (Join-Path $PSScriptRoot 'start.ps1') -BotMatch -Quick:$Quick -FiveVsFive:$FiveVsFive -Lineup $Lineup
+    & (Join-Path $PSScriptRoot 'start.ps1') -BotMatch -Quick:$Quick -Classic:$Classic -FiveVsFive:$FiveVsFive -Lineup $Lineup
 } finally {
     if ($transcribing) { Stop-Transcript | Out-Null }
     $lock.Dispose()

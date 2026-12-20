@@ -9218,7 +9218,12 @@ void    CGameServer::SpawnCreeps()
     const CGameInfo *pGameInfo(GetGameInfo());
     const bool bShortPractice(cnohLocalShortMatch && pGameInfo != nullptr && IsLocalHeroBotGame() && m_pHostServer->GetPractice() &&
         pGameInfo->GetTeamSize() == 1 && pGameInfo->HasGameOptions(GAME_OPTION_EASY_MODE));
-    const uint uiFormationWave(m_uiCreepWaveCount + (bShortPractice ? m_uiCreepWaveCount / 2 : 0));
+    // Local 5v5 keeps the opening, income and tower rules intact. At the
+    // default 30-second interval, wave 30 starts the push at 15:30.
+    const uint uiPushWave(30);
+    const bool bTeamPush(cnohLocalShortMatch && m_uiCreepWaveCount >= uiPushWave && IsLocalFiveVsFiveBotGame());
+    const uint uiFormationWave(m_uiCreepWaveCount + (bShortPractice ? m_uiCreepWaveCount / 2 :
+        bTeamPush ? 2 * (m_uiCreepWaveCount - uiPushWave) : 0));
     uint uiBaseFormationIndex(0);
     for (uint ui(0); ui < g_creepFormationIndexes.GetSize(); ++ui)
     {
@@ -9232,7 +9237,10 @@ void    CGameServer::SpawnCreeps()
             Console << _T("LocalBotShortMatch: formation=") << uiBaseFormationIndex << _T(" wave=") << m_uiCreepWaveCount
                     << _T(" time=") << GetMatchTime() << newl;
     }
-    const uint uiSiegeInterval(bShortPractice ? MIN(g_creepSiegeInterval.GetValue(), 6u) : g_creepSiegeInterval.GetValue());
+    if (bTeamPush && m_uiCreepWaveCount == uiPushWave)
+        Console << _T("LocalBotTeamPush: wave=") << m_uiCreepWaveCount << _T(" time=") << GetMatchTime() << newl;
+    const uint uiSiegeInterval(bShortPractice ? MIN(g_creepSiegeInterval.GetValue(), 6u) :
+        bTeamPush ? MIN(g_creepSiegeInterval.GetValue(), 5u) : g_creepSiegeInterval.GetValue());
     const bool bSiegeWave(uiSiegeInterval != 0 && m_uiCreepWaveCount > 0 && m_uiCreepWaveCount % uiSiegeInterval == 0);
     if (bShortPractice && bSiegeWave && m_uiCreepWaveCount == uiSiegeInterval)
         Console << _T("LocalBotShortMatch: siege_wave=") << m_uiCreepWaveCount << _T(" time=") << GetMatchTime() << newl;

@@ -24,10 +24,13 @@ To play Pyromancer against the Hammerstorm bot, run
 Use `-BotHero Hero_Legionnaire` or `-BotHero Hero_Pestilence` to play Hammerstorm
 against either melee bot.
 Use any of the 85 bundled hero IDs, such as `Hero_DwarfMagi`, to select an opponent.
-Run `.\Start-Bot-Match.cmd -Quick` for a faster 1v1 at normal speed. The mode
-increases income and experience, weakens towers, and grows lane waves sooner
-to aim for a match of about 25 minutes. Win by destroying the enemy base.
-Use `.\Build-Run-cNoH.cmd -Quick` to build before starting the faster match.
+Both launchers now start 1v1 at normal speed with a target of 25–35 minutes.
+Faster income and experience, lighter tower defenses and earlier siege waves
+help lanes advance. A match ends when a base falls, even if it runs past 35 minutes.
+5v5 keeps normal income and towers. From wave 30 (about 15:30) both teams
+get faster formation upgrades and siege creeps every fifth wave.
+Use `-Classic` with either launcher to restore the original rules for 1v1
+or 5v5. `-Quick` remains an explicit alias for the default 1v1.
 Run `.\Start-Bot-Match.cmd -FiveVsFive` for a local practice match on Caldavar.
 By default you play Hammerstorm with four allies against five bots. The opening assigns
 two heroes to each side lane and one to mid on both teams.

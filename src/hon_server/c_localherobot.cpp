@@ -3,6 +3,7 @@
 #include "game_server_common.h"
 #include "c_gameserver.h"
 #include "c_localherobotprofile.h"
+#include "c_localherobotspells.h"
 #include "../hon_shared/c_player.h"
 #include "../hon_shared/c_gameinfo.h"
 #include "../hon_shared/c_herodefinition.h"
@@ -22,6 +23,8 @@
 
 CVAR_BOOLF(sv_localHeroBot, true, CVAR_SAVECONFIG);
 CVAR_BOOL(sv_localHeroBotFiveVsFive, false);
+CVAR_BOOL(sv_localHeroBotSpellTrace, false);
+CVAR_BOOL(sv_localHeroBotSupportTrace, false);
 CVAR_STRING(sv_localHeroBotLineup, "balanced");
 CVAR_BOOL(sv_localHeroBotReverseLineup, false);
 CVAR_STRING(sv_localHeroBotHero, "Hero_Pyromancer");
@@ -94,27 +97,6 @@ IUnitEntity *GetLocalBotPet(uint uiUID, const TCHAR *sType)
     IUnitEntity *pPet(pEntity != nullptr ? pEntity->GetAsUnit() : nullptr);
     return pPet != nullptr && pPet->GetStatus() == ENTITY_STATUS_ACTIVE &&
         (sType != nullptr ? pPet->GetTypeName() == sType : pPet->IsCreep()) ? pPet : nullptr;
-}
-
-bool CanLocalHeroBotLastHit(IHeroEntity *pHero, IUnitEntity *pCreep, float fDistanceSq)
-{
-    const float fReach(pHero->GetAttackRange() +
-        (pHero->GetBounds().GetDim(X) + pCreep->GetBounds().GetDim(X)) * DIAG);
-    const uint uiEffect(pHero->GetAttackEffectType());
-    if (fDistanceSq > SQR(fReach) || pHero->GetAttackNonLethal() ||
-        Game.IsImmune(uiEffect, pCreep->GetAdjustedImmunityType()))
-        return false;
-
-    float fDamage((pHero->GetAdjustedAttackDamageMin() + pHero->GetBonusDamage()) *
-        pHero->GetTotalDamageMultiplier() * pCreep->GetIncomingDamageMultiplier() *
-        Game.GetAttackMultiplier(pHero->GetCombatTypeIndex(), pCreep->GetCombatTypeIndex()));
-    if (Game.GetIsArmorEffective(pCreep->GetArmorType(), uiEffect))
-        fDamage *= 1.0f - Game.GetArmorDamageAdjustment(pCreep->GetArmorType(), pCreep->GetArmor());
-    if (Game.GetIsArmorEffective(pCreep->GetMagicArmorType(), uiEffect))
-        fDamage *= 1.0f - Game.GetArmorDamageAdjustment(pCreep->GetMagicArmorType(), pCreep->GetMagicArmor());
-
-    // Use the low end of the attack roll and leave a margin for regeneration.
-    return pCreep->GetHealth() <= fDamage * 0.90f;
 }
 
 bool CanClearCenteredWave(IHeroEntity *pHero, IEntityAbility *pControl, const UnitList &lUnits,
@@ -333,7 +315,7 @@ bool CGameServer::UpdateLocalHeroBotSupport(IHeroEntity *pHero, CPlayer *pPlayer
         return Attacking(pAttacker, pTarget) ||
             (pAttacker->GetLastAttackTargetUID() == pTarget->GetUniqueID() &&
              pAttacker->GetLastAttackTargetTime() != INVALID_TIME &&
-             uiNow <= pAttacker->GetLastAttackTargetTime() + 500);
+             uiNow <= pAttacker->GetLastAttackTargetTime() + 850);
     };
     const auto SupportRally = [&](const IUnitEntity *pAlly, const IUnitEntity *pEnemy) {
         const CVec2f v2Ally(pAlly->GetPosition().xy());
@@ -342,7 +324,7 @@ bool CGameServer::UpdateLocalHeroBotSupport(IHeroEntity *pHero, CPlayer *pPlayer
         // the helper in front of both heroes before it can cover the ally.
         // Lead a moving fight by at most half a second without leaving the ally behind.
         const CVec2f v2Drift((pAlly->GetVelocity().xy() + pEnemy->GetVelocity().xy()) * 0.25f);
-        const CVec2f v2Center(v2Ally * 0.55f + v2Enemy * 0.45f +
+        const CVec2f v2Center(v2Ally * 0.45f + v2Enemy * 0.55f +
             (v2Drift.LengthSq() > SQR(150.0f) ? Normalize(v2Drift) * 150.0f : v2Drift));
         const CVec2f v2Near(v2Center + Normalize(v2Position - v2Center) * 420.0f);
         if (DistanceSq(v2Near, v2Ally) <= SQR(1100.0f) && DistanceSq(v2Near, v2Enemy) <= SQR(900.0f) &&
@@ -439,6 +421,14 @@ bool CGameServer::UpdateLocalHeroBotSupport(IHeroEntity *pHero, CPlayer *pPlayer
         const bool bContactEnded(!IsActive(pAlly) || !IsActive(pEnemy) || uiNow - bot.uiSupportLastContact >= 1750);
         if (!bCanHelp || bContactEnded || bRouteUnsafe || uiNow >= bot.uiSupportDeadline)
         {
+            if (sv_localHeroBotSupportTrace)
+                Console << _T("LocalBotSupportStop: client=") << pPlayer->GetClientNumber()
+                    << _T(" match=") << GetMatchTime() << _T(" threat=") << bot.sThreatReason
+                    << _T(" retreat=") << bot.bRetreating << _T(" hp=") << pHero->GetHealthPercent()
+                    << _T(" distance=") << Distance(v2Position, bot.v2SupportReturn)
+                    << _T(" enemy_distance=") << (IsActive(pEnemy) ? Distance(v2Position, pEnemy->GetPosition().xy()) : -1.0f)
+                    << _T(" ally_distance=") << (IsActive(pAlly) ? Distance(v2Position, pAlly->GetPosition().xy()) : -1.0f)
+                    << newl;
             LogLocalHeroBotSupport(pPlayer, bot, bot.eSupport == ELocalBotSupport::Traveling ? _T("missed") : _T("return"),
                 !bCanHelp ? _T("unsafe") : bContactEnded ? _T("contact_ended") :
                 bRouteUnsafe ? _T("route_unsafe") : _T("time_limit"));
@@ -450,7 +440,16 @@ bool CGameServer::UpdateLocalHeroBotSupport(IHeroEntity *pHero, CPlayer *pPlayer
 
     if (bot.eSupport == ELocalBotSupport::Returning)
     {
-        const bool bBack(DistanceSq(v2Position, bot.v2SupportReturn) <= SQR(450.0f));
+        // Rejoin the departure point even after a short interception. If the
+        // original spot is now tower-exposed, accept the safe shoulder instead.
+        const float fReturnSq(DistanceSq(v2Position, bot.v2SupportReturn));
+        bool bBack(fReturnSq <= SQR(200.0f));
+        if (!bBack && fReturnSq <= SQR(450.0f))
+        {
+            bool bUnsafe(false);
+            LocalHeroBotSafeAdvance(pHero, bot.v2SupportReturn, bUnsafe, true, bot);
+            bBack = bUnsafe;
+        }
         if (!bBack && uiNow < bot.uiSupportDeadline && !pHero->GetStashAccess())
         {
             v2Goal = bot.v2SupportReturn;
@@ -468,6 +467,13 @@ bool CGameServer::UpdateLocalHeroBotSupport(IHeroEntity *pHero, CPlayer *pPlayer
     if (bot.eSupport == ELocalBotSupport::Traveling)
     {
         v2Goal = bot.v2SupportRally;
+        // A pursuer can cross our path before we reach the ally. Let the
+        // ordinary combat selector respond without declaring an early arrival.
+        IUnitEntity *pPursuer(GetUnitFromUniqueID(bot.uiSupportEnemyUID));
+        if (IsActive(pPursuer) && pHero->CanSee(pPursuer) &&
+            DistanceSq(v2Position, pPursuer->GetPosition().xy()) <= SQR(pHero->GetAttackRange() + 65.0f) &&
+            CanLocalHeroBotEngage(pHero, pPursuer, bot))
+            return false;
         return true;
     }
     if (bot.eSupport != ELocalBotSupport::None || uiNow < bot.uiNextSupport || uiNow < bot.uiTeamWithdrawUntil)
@@ -476,7 +482,7 @@ bool CGameServer::UpdateLocalHeroBotSupport(IHeroEntity *pHero, CPlayer *pPlayer
     // Keep the active objective and avoid issuing needless path requests every think.
     bot.uiNextSupport = uiNow + 250;
     IUnitEntity *pOwnTarget(GetUnitFromUniqueID(bot.uiTargetUID));
-    if (!bCanHelp || bot.uiThreatEnemies != 0 || pHero->GetStashAccess() || GetMatchTime() < 180000 ||
+    if (!bCanHelp || bot.uiThreatEnemies > 1 || pHero->GetStashAccess() || GetMatchTime() < 180000 ||
         (IsActive(pOwnTarget) && pOwnTarget->IsBuilding()))
     {
         bot.uiSupportCandidateUID = INVALID_INDEX;
@@ -508,7 +514,7 @@ bool CGameServer::UpdateLocalHeroBotSupport(IHeroEntity *pHero, CPlayer *pPlayer
         if (!IsActive(pAlly) || pAlly->GetStashAccess()) continue;
         const CVec2f v2Ally(pAlly->GetPosition().xy());
         const float fDistance(DistanceSq(v2Position, v2Ally));
-        if (fDistance <= SQR(1250.0f) || fDistance >= SQR(3900.0f)) continue;
+        if (fDistance <= SQR(800.0f) || fDistance >= SQR(3900.0f)) continue;
 
         IUnitEntity *pNearestEnemy(nullptr);
         float fNearest(SQR(900.0f));
@@ -536,6 +542,23 @@ bool CGameServer::UpdateLocalHeroBotSupport(IHeroEntity *pHero, CPlayer *pPlayer
             }
         }
         if (pNearestEnemy == nullptr) continue;
+        // The lone enemy at the edge of our threat radius may be the
+        // pursuer we would intercept. Never abandon a separate fight.
+        if (bot.uiThreatEnemies != 0)
+        {
+            const float fEnemySq(DistanceSq(v2Position, pNearestEnemy->GetPosition().xy()));
+            if (!bEnemyAttackingAlly || fEnemySq <= SQR(1050.0f) || fEnemySq > SQR(1200.0f) ||
+                bot.fThreatRatio >= 0.85f || pHero->IsAttacking()) continue;
+        }
+        // A teammate from another lane can be running toward us. Intercept
+        // their pursuer while it is still beyond our ordinary combat range.
+        // Exclude fights already in reach and incidental nearby passers-by.
+        const bool bInterceptPursuer(fDistance <= SQR(1250.0f));
+        if (bInterceptPursuer && (!bEnemyAttackingAlly ||
+            DistanceSq(v2Position, pNearestEnemy->GetPosition().xy()) <= SQR(1250.0f) ||
+            pAlly->GetHealthPercent() > 0.82f ||
+            DotProduct(pAlly->GetVelocity().xy(), v2Position - v2Ally) < 0.0f))
+            continue;
         const bool bNeedsHelp(uiEnemies >= 2 || (bEnemyAttackingAlly && pAlly->GetHealthPercent() <= 0.82f));
         const bool bCommittedFight(uiContactRank == 3 && fNearest <= SQR(650.0f));
         if (!bNeedsHelp && uiContactRank == 0) continue;
@@ -547,7 +570,7 @@ bool CGameServer::UpdateLocalHeroBotSupport(IHeroEntity *pHero, CPlayer *pPlayer
         if (bAlreadyHelped) continue;
 
         auto LogSkip = [&](const TCHAR *reason, float seconds = 0.0f) {
-            if (!sv_localHeroBotTests) return;
+            if (!sv_localHeroBotTests && !sv_localHeroBotSupportTrace) return;
             Console << _T("LocalBotSupportSkip: client=") << pPlayer->GetClientNumber()
                 << _T(" ally=") << pAllyPlayer->GetClientNumber() << _T(" match=") << GetMatchTime()
                 << _T(" reason=") << reason << _T(" eta=") << seconds << _T(" rank=") << uiContactRank << newl;
@@ -580,6 +603,19 @@ bool CGameServer::UpdateLocalHeroBotSupport(IHeroEntity *pHero, CPlayer *pPlayer
         // Require a sustained exchange or an attacker backed by another enemy.
         const float fETA(fApproachLength / MAX(1.0f, fMoveSpeed));
         // Confirm sustained pressure before taking a longer route. Reject a receding fight.
+        // A nearly dead ally cannot anchor a distant rally. Also reject a
+        // separating pair when neither hero is still attacking the other.
+        if ((fETA > 2.0f && pAlly->GetHealthPercent() < 0.18f) ||
+            (fETA > 3.0f && pNearestEnemy->GetHealthPercent() < 0.12f))
+        { LogSkip(_T("low_health"), fETA); continue; }
+        const CVec2f v2Gap(pNearestEnemy->GetPosition().xy() - v2Ally);
+        const CVec2f v2Separation(pNearestEnemy->GetVelocity().xy() - pAlly->GetVelocity().xy());
+        if (fETA > 1.0f && !Attacking(pNearestEnemy, pAlly) && !Attacking(pAlly, pNearestEnemy) &&
+            DotProduct(v2Gap, v2Separation) > 0.0f &&
+            (v2Gap + v2Separation * MIN(1.5f, fETA)).LengthSq() > SQR(1150.0f))
+        { LogSkip(_T("separating"), fETA); continue; }
+        if (bInterceptPursuer && fETA > 2.5f)
+        { LogSkip(_T("detour"), fETA); continue; }
         const bool bCoverChase(bLongRoute && fETA <= 6.0f && bEnemyAttackingAlly &&
             pAlly->GetHealthPercent() <= 0.82f && pAlly->GetHealthPercent() >= 0.30f &&
             DotProduct(pAlly->GetVelocity().xy(), Normalize(v2Position - v2Ally)) >= 0.0f &&
@@ -628,6 +664,14 @@ bool CGameServer::UpdateLocalHeroBotSupport(IHeroEntity *pHero, CPlayer *pPlayer
     bot.v2SupportRally = v2Goal = v2Rally;
     bot.v2SupportReturn = v2Position;
     bot.uiLastOrder = INVALID_TIME;
+    if (sv_localHeroBotSupportTrace)
+        Console << _T("LocalBotSupportRoute: client=") << pPlayer->GetClientNumber()
+            << _T(" match=") << GetMatchTime() << _T(" move=") << fMoveSpeed
+            << _T(" eta=") << fBestPath / MAX(1.0f, fMoveSpeed)
+            << _T(" hp=") << pHero->GetHealthPercent() << _T(" ally_hp=") << pHelp->GetHealthPercent()
+            << _T(" enemy_hp=") << pContact->GetHealthPercent()
+            << _T(" enemy_distance=") << Distance(v2Position, pContact->GetPosition().xy())
+            << _T(" ally_distance=") << Distance(v2Position, pHelp->GetPosition().xy()) << newl;
     LogLocalHeroBotSupport(pPlayer, bot, _T("start"), bImmediateSupport ? _T("close_combat") :
         bLongApproach ? _T("sustained_pressure") : _T("none"));
     return true;
@@ -1308,7 +1352,8 @@ void CGameServer::ThinkLocalHeroBots()
                 if (pEnemy->GetTeam() != uiEnemyTeam || pEnemy->GetStatus() != ENTITY_STATUS_ACTIVE)
                     continue;
                 const float fDistanceSq(DistanceSq(v2Position, pEnemy->GetPosition().xy()));
-                const bool bSupportTarget(bot.eSupport == ELocalBotSupport::Assisting && pEnemy->IsHero() &&
+                const bool bSupportTarget((bot.eSupport == ELocalBotSupport::Assisting ||
+                    bot.eSupport == ELocalBotSupport::Traveling) && pEnemy->IsHero() &&
                     (pEnemy->GetUniqueID() == bot.uiSupportEnemyUID || pEnemy == pTeamFocus));
                 if (pEnemy != pTeamFocus && pEnemy != pSiegeGoal && fDistanceSq > SQR(bSupportTarget ? 1050.0f : 1000.0f))
                     continue;
@@ -1329,7 +1374,7 @@ void CGameServer::ThinkLocalHeroBots()
 
                 const bool bLastHit(bRosterProfile && pEnemy->IsCreep() && !pHero->IsDisarmed() &&
                     (!pHero->IsAttacking() || pEnemy == pAttackTarget) &&
-                    CanLocalHeroBotLastHit(pHero, pEnemy, fDistanceSq));
+                    LocalBotSpells::CanLastHit(pHero, pEnemy, fDistanceSq));
                 // An exposed base can end the match. Attackability and defenses
                 // have already been checked by CanLocalHeroBotEngage.
                 float fPriority(300.0f);
@@ -1634,10 +1679,26 @@ void CGameServer::ThinkLocalHeroBots()
         const bool bSupportApproach(bot.eSupport == ELocalBotSupport::Assisting &&
             pTarget != nullptr && pTarget->IsHero() && !pHero->IsAttacking() &&
             (pTarget->GetUniqueID() == bot.uiSupportEnemyUID || pTarget == pTeamFocus));
+        LocalBotSpells::SRescue rescue{};
+        const bool bOrderReady(bot.uiLastOrder == INVALID_TIME || GetGameTime() - bot.uiLastOrder >= 1250);
+        if (bTeamFight && bOrderReady && !bCasting && !bSelfSupport && !bEscapeAbility &&
+            !bot.bRetreating && !bot.bThreatRetreating && !bTowerDanger && pAbilityProfile != nullptr &&
+            (pAbilityProfile->ePrimaryMode == ELocalHeroCoreMode::Sustain || sHero == _T("Hero_Ophelia")))
+        {
+            rescue = LocalBotSpells::FindRescue(pHero,
+                pAbilityProfile->ePrimaryMode == ELocalHeroCoreMode::Sustain ? pControl : nullptr,
+                pAbilityProfile->sPrimaryState, lUnits);
+        }
+        CVec2f v2CoverAim(V2_ZERO);
+        IUnitEntity *pCoverShot(bTeamFight && bOrderReady && !bCasting && !bTowerDanger &&
+            sHero == _T("Hero_Valkyrie") && !bot.bRetreating && !bot.bThreatRetreating &&
+            !bEscapeAbility && !pHero->IsAttacking() && !pHero->GetStashAccess() &&
+            bot.uiThreatEnemies == 0 && (pTarget == nullptr || pTarget->IsCreep()) ?
+            LocalBotSpells::FindCoverShot(pHero, pControl, lUnits, v2CoverAim) : nullptr);
         if (!bCasting && ((pTarget != nullptr && (bPyromancer || bHammerstorm || pAbilityProfile != nullptr)) ||
-            bPeel || bSelfSupport || bSummon || bEscapeAbility) &&
+            bPeel || bSelfSupport || bSummon || bEscapeAbility || rescue.pAlly != nullptr || pCoverShot != nullptr) &&
             !pHero->GetBrain().IsCurrentBehaviorChanneling() &&
-            (bSelfSupport || bEscapeAbility || bSupportApproach || bot.uiLastOrder == INVALID_TIME || GetGameTime() - bot.uiLastOrder >= 1250))
+            (bSelfSupport || bEscapeAbility || bSupportApproach || bOrderReady))
         {
             int iSlot(-1);
             CVec2f v2Aim(pTarget != nullptr ? pTarget->GetPosition().xy() : v2Position);
@@ -1691,6 +1752,9 @@ void CGameServer::ThinkLocalHeroBots()
             };
             const bool bPreferBuff(pAbilityProfile != nullptr && pAbilityProfile->bPreferCloseAttackBuff &&
                 pTarget != nullptr && pTarget->IsHero() && CanUseAttackBuff());
+            const TCHAR *sUltimate(rescue.pAlly == nullptr && !bSummon && !bEscapeAbility && !bSelfSupport && !bPeel &&
+                !bot.bRetreating && !bot.bThreatRetreating && !bTowerDanger ?
+                LocalBotSpells::ChooseUltimate(pHero, pTarget, bPyromancer ? pStun : pControl, lUnits, v2Aim) : nullptr);
             if (bSummon)
             {
                 iSlot = iPrimarySlot;
@@ -1707,6 +1771,29 @@ void CGameServer::ThinkLocalHeroBots()
                 iSlot = iPrimarySlot;
                 uiTarget = pHero->GetIndex();
                 v2Aim = v2Position;
+            }
+            else if (pCoverShot != nullptr)
+            {
+                iSlot = iPrimarySlot;
+                v2Aim = v2CoverAim;
+            }
+            else if (rescue.pAlly != nullptr)
+            {
+                iSlot = rescue.bUltimate ? 3 : iPrimarySlot;
+                if (!rescue.bUltimate) uiTarget = rescue.pAlly->GetIndex();
+                v2Aim = rescue.bUltimate ? v2Position : rescue.pAlly->GetPosition().xy();
+            }
+            else if (sUltimate != nullptr)
+            {
+                iSlot = 3;
+                const auto eAction(pHero->GetAbility(3)->GetActionType());
+                if (eAction == TOOL_ACTION_TARGET_ENTITY)
+                    uiTarget = pTarget->GetIndex();
+                else if (eAction != TOOL_ACTION_TARGET_POSITION)
+                {
+                    if (eAction == TOOL_ACTION_TARGET_SELF) uiTarget = pHero->GetIndex();
+                    v2Aim = v2Position;
+                }
             }
             else if (bHammerstorm)
             {
@@ -1864,19 +1951,18 @@ void CGameServer::ThinkLocalHeroBots()
             }
             else if (pTarget->IsHero())
             {
-                // Pyromancer's stun and wave target a position. Its ultimate needs an entity.
-                const int aiCastSlots[] = { 1, 0, 3 };
-                for (uint ui(0); ui < 3; ++ui)
+                // Pyromancer's targeted burst is handled above.
+                const int aiCastSlots[] = { 1, 0 };
+                for (int iCastSlot : aiCastSlots)
                 {
-                    IEntityAbility *pAbility(pHero->GetAbility(aiCastSlots[ui]));
+                    IEntityAbility *pAbility(pHero->GetAbility(iCastSlot));
                     if (pAbility == nullptr || pAbility->GetLevel() == 0 || !pAbility->CanActivate() ||
-                        (aiCastSlots[ui] == 1 && !CanPyromancerStun(pAbility, pTarget)) ||
+                        (iCastSlot == 1 && !CanPyromancerStun(pAbility, pTarget)) ||
                         pHero->GetMana() < pAbility->GetCurrentManaCost() + fManaFloor +
-                            (aiCastSlots[ui] == 1 ? 0.0f : fStunCost) ||
+                            (iCastSlot == 1 ? 0.0f : fStunCost) ||
                         DistanceSq(v2Position, v2Aim) > SQR(pAbility->GetRange()))
                         continue;
-                    iSlot = aiCastSlots[ui];
-                    uiTarget = iSlot == 3 ? pTarget->GetIndex() : INVALID_INDEX;
+                    iSlot = iCastSlot;
                     break;
                 }
             }
@@ -1936,6 +2022,19 @@ void CGameServer::ThinkLocalHeroBots()
                             << _T(" origin=") << v2Position << _T(" landing=") << v2Aim << newl;
                 }
                 ++bot.uiCasts;
+                if (sv_localHeroBotSpellTrace && pCoverShot != nullptr)
+                    Console << _T("LocalBotCoverShot: client=") << it->first << _T(" ability=")
+                        << pAbility->GetTypeName() << _T(" reason=cover match=") << GetMatchTime()
+                        << _T(" target=") << pCoverShot->GetTypeName() << newl;
+                if (sv_localHeroBotSpellTrace && (sUltimate != nullptr || rescue.pAlly != nullptr))
+                {
+                    IUnitEntity *pSubject(rescue.pAlly != nullptr ? rescue.pAlly : pTarget);
+                    Console << (iSlot == 3 ? _T("LocalBotUltimate: client=") : _T("LocalBotRescue: client="))
+                        << it->first << _T(" ability=") << pAbility->GetTypeName()
+                        << _T(" reason=") << (sUltimate != nullptr ? sUltimate : _T("rescue"))
+                        << _T(" match=") << GetMatchTime() << _T(" target=") << pSubject->GetTypeName()
+                        << _T(" hp=") << pSubject->GetHealth() << _T(" mana=") << pHero->GetMana() << newl;
+                }
                 if (bPreplantMine)
                     Console << _T("LocalBotTactics: client=") << it->first << _T(" mine_preplant time=")
                         << GetGameTime() << _T(" position=") << v2Aim << newl;

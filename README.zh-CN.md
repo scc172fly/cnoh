@@ -22,8 +22,9 @@ cNoH 是在 NoH 基础上继续维护的开发工程，包含本地英雄机器�
 编译后，在项目目录运行 `.\Start-Bot-Match.cmd -BotHero Hero_Hammerstorm`，即可操控火女对战锤子机器人。
 也可以传入 `-BotHero Hero_Legionnaire` 或 `-BotHero Hero_Pestilence`，用锤子对战军团战士或瘟疫虫王机器人。
 游戏内置的 85 位英雄均可作为本地 1v1 对手，可按英雄 ID 选择，例如 `-BotHero Hero_DwarfMagi`。
-运行 `.\Start-Bot-Match.cmd -Quick` 可按正常 1 倍速打快节奏 1v1，节奏目标约 25 分钟。短局加快金币和经验积累，降低防御塔的防守强度，让兵线更早成长、攻城兵更频繁地出现。击破对方水晶即获胜。
-也可以运行 `.\Build-Run-cNoH.cmd -Quick`，一键构建后启动快节奏 1v1。
+双击 `Start-Bot-Match.cmd` 或 `Build-Run-cNoH.cmd`，默认以 1 倍速开始快节奏 1v1，目标时长 25～35 分钟。金币和经验积累更快，防御塔防守强度降低，兵线更早成长，攻城兵更频繁出现。对局以摧毁敌方水晶为准，超过 35 分钟仍会继续。
+5v5 保留原有经济和塔防规则，从第 30 波（约 15 分 30 秒）开始，双方兵线阵型成长加快，每 5 波出现一次攻城兵。
+两个脚本都支持 `-Classic` 恢复原有节奏，5v5 使用 `-FiveVsFive -Classic`。原来的 `-Quick` 仍可显式指定快节奏 1v1。
 运行 `.\Start-Bot-Match.cmd -FiveVsFive` 可开始 Caldavar 本地 5v5。默认操控锤子，四名机器人做队友，对面是五名机器人。双方开局均按边路各两人、中路一人分线。
 在 `-FiveVsFive` 后加 `-Lineup melee`、`-Lineup ranged` 或 `-Lineup summons`，可分别选择近战、远程或召唤阵容，对应中路英雄为 Deadwood、Chipper 和 Defiler。`Build-Run-cNoH.cmd` 也支持这些参数。
 开发时可运行 `python -X utf8 scripts/validation/validate-bot-roster.py --volume 5` 做全英雄基础回归。
